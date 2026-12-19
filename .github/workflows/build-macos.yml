@@ -1,8 +1,9 @@
 name: Build and release (macOS)
 
-# Pushing to main: a test build.
-# Pushing a version tag (git tag v1.2.3 && git push --tags): builds that version and publishes a GitHub release
-# with EDP-Sampler-macOS.zip, which the plugin's update checker downloads.
+# A push to main builds the plugin. If the version in CMakeLists.txt (EDP_VERSION) has no release yet, the build is
+# published as release v<version> with EDP-Sampler-macOS.zip, which the plugin's update checker finds.
+# So to publish a new version: change EDP_VERSION in CMakeLists.txt and push (or run this workflow from the Actions tab).
+# Pushing a tag v1.2.3 publishes that version too.
 on:
   push:
     branches: [ main ]
@@ -19,13 +20,23 @@ jobs:
       - uses: actions/checkout@v4
 
       - name: Version
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
-          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then V="${GITHUB_REF_NAME#v}"; else V="0.0.0-dev"; fi
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            V="${GITHUB_REF_NAME#v}"
+          else
+            V=$(sed -n 's/^set(EDP_VERSION "\([^"]*\)".*/\1/p' CMakeLists.txt)
+          fi
           echo "VERSION=$V" >> "$GITHUB_ENV"
-          echo "Building version $V"
+          if gh release view "v$V" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            echo "RELEASE=no" >> "$GITHUB_ENV"; echo "Version $V is already released: test build only"
+          else
+            echo "RELEASE=yes" >> "$GITHUB_ENV"; echo "Building and releasing version $V"
+          fi
 
       - name: Configure
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DEDP_VERSION="${VERSION%%-*}" -DEDP_INSTALL_AFTER_BUILD=OFF
+        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DEDP_VERSION="$VERSION" -DEDP_INSTALL_AFTER_BUILD=OFF
 
       - name: "Build VST3 and AU (universal: Apple Silicon + Intel)"
         run: cmake --build build --config Release --target EdpSampler_VST3 EdpSampler_AU -j4
@@ -45,9 +56,9 @@ jobs:
           path: EDP-Sampler-macOS.zip
 
       - name: Publish the release
-        if: startsWith(github.ref, 'refs/tags/v')
+        if: env.RELEASE == 'yes'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" EDP-Sampler-macOS.zip \
+          gh release create "v$VERSION" EDP-Sampler-macOS.zip --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
             --title "EDP Sampler $VERSION" --generate-notes

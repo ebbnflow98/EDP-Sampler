@@ -50,14 +50,7 @@ When the plugin's window opens, it checks this repository for a newer release (a
 
 ## Publish a new version
 
-Commit your changes, then tag the version and push the tag:
-
-```bash
-git tag v1.0.1
-git push origin main --tags
-```
-
-`.github/workflows/build-macos.yml` then builds a universal VST3 and AU (Apple Silicon + Intel) with that version number on GitHub's Mac machines and publishes a release with `EDP-Sampler-macOS.zip`, which the update checker finds. Pushing to `main` without a tag just runs a test build (Actions tab).
+Change the version in `CMakeLists.txt` (`set(EDP_VERSION "1.0.1" ...)`), commit and push to `main`. `.github/workflows/build-macos.yml` builds a universal VST3 and AU (Apple Silicon + Intel) on GitHub's Mac machines and, since that version has no release yet, publishes release `v1.0.1` with `EDP-Sampler-macOS.zip`, which the update checker finds. Pushes that keep the same version only run a test build. You can also start it from the **Actions** tab (**Build and release** > **Run workflow**), or push a tag `v1.0.1`.
 
 ## Build on macOS
 
