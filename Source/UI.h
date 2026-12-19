@@ -127,7 +127,7 @@ struct Knob : public juce::Component
     {
         label.setColour (juce::Label::textColourId, sources.isEmpty() ? Theme::dim : Theme::wave);
         label.setTooltip (sources);
-        slider.setTooltip (sources.isEmpty() ? "Right-click to map a MIDI controller" : sources);
+        slider.setTooltip (sources);     // which controllers drive it; nothing when none do
     }
     void attach (juce::AudioProcessorValueTreeState& s, const juce::String& id)
     {
