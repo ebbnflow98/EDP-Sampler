@@ -1,6 +1,7 @@
 #pragma once
 
 #include <juce_audio_utils/juce_audio_utils.h>
+#include <deque>
 #include "Model.h"
 #include "Sfz.h"
 #include "Voice.h"
@@ -21,7 +22,10 @@ public:
     static constexpr int maxLayers = 64;
     static constexpr int maxVoices = 64;
 
-    SamplerProcessor();
+    // kind: drum (EDP Drum Rack), keys (EDP Sampler), or -1 for both modes with a switch (tests)
+    explicit SamplerProcessor (int kind = -1);
+    const int kind;
+    bool fixedMode() const { return kind >= 0; }
     ~SamplerProcessor() override;
 
     //==============================================================================
@@ -50,7 +54,8 @@ public:
     // ids of the automatable pads (index 0..15 = notes 36..51)
     static juce::String padParamID (int paramPad, const juce::String& name) { return "p" + juce::String (paramPad + 1) + "_" + name; }
     static const char* padValueName (int idx);
-    static bool isParamPad (int note) { return note >= baseNote && note < baseNote + numParamPads; }
+    bool isParamPad (int note) const { return kind != keys && note >= baseNote && note < baseNote + numParamPads; }
+    int outputCount() const { return kind == keys ? 1 : numOutputs; }
 
     // any pad's settings (note 0..127, idx in PadParams order); pads 36-51 go through the DAW parameters
     float getPadValue (int note, int idx) const { return padPtrs[(size_t) note][(size_t) idx]->load(); }
@@ -147,6 +152,12 @@ public:
     static int rootFromName (const juce::String& fileName);     // -1 if none
     static int layerFromName (const juce::String& fileName);
 
+private:
+    // parameters this plugin doesn't show the host (the other plugin's): kept for their ranges and texts
+    std::vector<std::unique_ptr<juce::AudioProcessorParameterGroup>> spareGroups;
+    std::map<juce::String, juce::RangedAudioParameter*> spareParams;
+    std::deque<std::atomic<float>> spareValues;
+public:
     juce::AudioProcessorValueTreeState apvts;
     juce::MidiKeyboardState keyboardState;
     std::array<std::atomic<float>, numPads> padFlash {};
@@ -163,7 +174,8 @@ public:
     juce::AudioFormatManager formatManager;
 
 private:
-    static juce::AudioProcessorValueTreeState::ParameterLayout createLayout();
+    static juce::AudioProcessorValueTreeState::ParameterLayout createLayout (int kind, std::vector<std::unique_ptr<juce::AudioProcessorParameterGroup>>& spare);
+    juce::RangedAudioParameter* findParam (const juce::String& id) const;
     void timerCallback() override;
 
     SampleData::Ptr loadSample (const juce::File&);

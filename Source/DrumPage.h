@@ -27,7 +27,7 @@ public:
         auto top = in.removeFromTop (14);
         g.setColour (Theme::dim); g.setFont (Theme::font (11));
         g.drawText (Notes::name (note), top, Justification::topLeft);
-        if (SamplerProcessor::isParamPad (note)) { g.setColour (Theme::dim.withAlpha (0.5f)); g.drawText ("auto", top, Justification::topRight); }
+        if (proc.isParamPad (note)) { g.setColour (Theme::dim.withAlpha (0.5f)); g.drawText ("auto", top, Justification::topRight); }
         if (missing)
         {
             g.setColour (Theme::missing); g.setFont (Theme::font (11, true));

@@ -19,9 +19,22 @@ namespace
     auto attr (std::function<String (float, int)> fn) { return AudioParameterFloatAttributes().withStringFromValueFunction (std::move (fn)); }
 }
 
-AudioProcessorValueTreeState::ParameterLayout SamplerProcessor::createLayout()
+AudioProcessorValueTreeState::ParameterLayout SamplerProcessor::createLayout (int kind, std::vector<std::unique_ptr<AudioProcessorParameterGroup>>& spare)
 {
-    AudioProcessorValueTreeState::ParameterLayout layout;
+    struct Layout
+    {
+        AudioProcessorValueTreeState::ParameterLayout real;
+        std::vector<std::unique_ptr<AudioProcessorParameterGroup>>& spare;
+        int kind;
+        // pad groups go to the host unless this is EDP Sampler; Keys groups unless this is EDP Drum Rack
+        void add (std::unique_ptr<AudioProcessorParameterGroup> g)
+        {
+            const bool isKeys = g->getID() == "keys" || g->getID() == "keyssel";
+            if (kind < 0 || (kind == keys) == isKeys) real.add (std::move (g));
+            else spare.push_back (std::move (g));
+        }
+        void add (std::unique_ptr<AudioParameterFloat> p) { real.add (std::move (p)); }
+    } layout { {}, spare, kind };
     auto pid = [] (const String& s) { return ParameterID { s, 1 }; };
 
     layout.add (std::make_unique<AudioParameterFloat> (pid ("master"), "Master Volume", NormalisableRange<float> (-60, 12, 0.1f, 2.0f), 0.0f, attr (dbString)));
@@ -106,19 +119,25 @@ AudioProcessorValueTreeState::ParameterLayout SamplerProcessor::createLayout()
     ks->addChild (std::make_unique<AudioParameterFloat> (pid ("k_select"), "Keys Selector", NormalisableRange<float> (0, 127, 1), 0.0f,
                                                          attr ([] (float v, int) { return String (roundToInt (v)); })));
     layout.add (std::move (ks));
-    return layout;
+    return std::move (layout.real);
 }
 
 //==============================================================================
-SamplerProcessor::SamplerProcessor()
-    : AudioProcessor ([]
+SamplerProcessor::SamplerProcessor (int k)
+    : AudioProcessor ([k]
       {
           auto b = BusesProperties().withOutput ("Main", AudioChannelSet::stereo(), true);
-          for (int i = 2; i <= numOutputs; ++i) b = b.withOutput ("Out " + String (i), AudioChannelSet::stereo(), true);
+          if (k != keys)      // EDP Sampler has one stereo output; the drums have 17
+              for (int i = 2; i <= numOutputs; ++i) b = b.withOutput ("Out " + String (i), AudioChannelSet::stereo(), true);
           return b;
       }()),
-      apvts (*this, nullptr, "Sampler", createLayout())
+      kind (k),
+      apvts (*this, nullptr, "Sampler", createLayout (k, spareGroups))
 {
+    for (auto& grp : spareGroups)
+        for (auto* p : grp->getParameters (true))
+            if (auto* r = dynamic_cast<RangedAudioParameter*> (p)) spareParams[r->getParameterID()] = r;
+    mode = kind == keys ? keys : drum;
     formatManager.registerBasicFormats();
     program = new Program();
     for (auto& p : playheads) p.store (-1.0f);
@@ -139,7 +158,12 @@ SamplerProcessor::SamplerProcessor()
             padPtrs[(size_t) n][(size_t) i] = isParamPad (n) ? apvts.getRawParameterValue (padParamID (n - baseNote, padValueName (i)))
                                                              : &padStore[(size_t) n][(size_t) i];
         }
-    auto g = [this] (const char* n) { return apvts.getRawParameterValue (n); };
+    auto g = [this] (const char* n)
+    {
+        if (auto* v = apvts.getRawParameterValue (n)) return v;
+        auto* t = spareParams.at (n);           // the other plugin's setting: stays at its default
+        return &spareValues.emplace_back (t->convertFrom0to1 (t->getDefaultValue()));
+    };
     master = g ("master"); kTranspose = g ("k_transpose"); kDetune = g ("k_detune"); kVelsens = g ("k_velsens");
     kAttack = g ("k_attack"); kDecay = g ("k_decay"); kSustain = g ("k_sustain"); kRelease = g ("k_release");
     kFtype = g ("k_ftype"); kCutoff = g ("k_cutoff"); kReso = g ("k_reso"); kBend = g ("k_bend");
@@ -237,9 +261,16 @@ const char* SamplerProcessor::padValueName (int idx)
     return names[jlimit (0, numPadValues - 1, idx)];
 }
 
+RangedAudioParameter* SamplerProcessor::findParam (const String& id) const
+{
+    if (auto* p = apvts.getParameter (id)) return p;
+    auto it = spareParams.find (id);
+    return it != spareParams.end() ? it->second : nullptr;
+}
+
 RangedAudioParameter* SamplerProcessor::padTemplate (int idx) const
 {
-    return apvts.getParameter (padParamID (0, padValueName (idx)));
+    return findParam (padParamID (0, padValueName (idx)));
 }
 
 void SamplerProcessor::setPadValue (int note, int idx, float v)
@@ -1280,6 +1311,21 @@ void SamplerProcessor::setStateInformation (const void* data, int size)
         for (int i = 0; i < numPadValues; ++i)
             padStore[(size_t) n][(size_t) i] = padTemplate (i)->convertFrom0to1 (padTemplate (i)->getDefaultValue());
 
+    // a project from before the split: EDP Sampler had the drum pads too. Their DAW parameters
+    // (pads 36-51) aren't EDP Sampler's any more, so their saved values go into padStore.
+    if (kind == keys)
+        for (auto c : tree)
+            if (c.hasType ("PARAM"))
+            {
+                const String id = c["id"];
+                if (! id.startsWithChar ('p') || ! id.containsChar ('_')) continue;
+                const int pad = id.substring (1).getIntValue() - 1;
+                const String name = id.fromFirstOccurrenceOf ("_", false, false);
+                if (pad < 0 || pad >= numParamPads) continue;
+                for (int i = 0; i < numPadValues; ++i)
+                    if (name == padValueName (i)) padStore[(size_t) (baseNote + pad)][(size_t) i] = (float) c["value"];
+            }
+
     auto p = new Program();
     for (auto c : s)
     {
@@ -1330,7 +1376,8 @@ void SamplerProcessor::setStateInformation (const void* data, int size)
             p->zones.push_back (z);
         }
     }
-    mode = (int) s.getProperty ("mode", 0);
+    // EDP Drum Rack is always drums; EDP Sampler is keys, unless the project is an older one with drums in it
+    mode = kind == drum ? (int) drum : (int) s.getProperty ("mode", kind == keys ? (int) keys : (int) drum);
     drumFile = s["drumFile"].toString().isEmpty() ? File() : File (s["drumFile"].toString());
     keysFile = s["keysFile"].toString().isEmpty() ? File() : File (s["keysFile"].toString());
     selectedPad = jlimit (0, numPads - 1, (int) s.getProperty ("selPad", baseNote));
@@ -1348,7 +1395,14 @@ void SamplerProcessor::setStateInformation (const void* data, int size)
 
 AudioProcessorEditor* SamplerProcessor::createEditor() { return new SamplerEditor (*this); }
 
-AudioProcessor* JUCE_CALLTYPE createPluginFilter() { return new SamplerProcessor(); }
+AudioProcessor* JUCE_CALLTYPE createPluginFilter()
+{
+   #ifdef EDP_PLUGIN_KIND
+    return new SamplerProcessor (EDP_PLUGIN_KIND);      // set by CMakeLists.txt: 0 = EDP Drum Rack, 1 = EDP Sampler
+   #else
+    return new SamplerProcessor();
+   #endif
+}
 
 //============================================================================== multi-out
 int SamplerProcessor::autoAssignOutputs()
@@ -1358,7 +1412,7 @@ int SamplerProcessor::autoAssignOutputs()
     for (int p = 0; p < numPads; ++p)
     {
         const bool has = ! prog->pads[(size_t) p].empty();
-        const int o = has && next < numOutputs ? next++ : 0;
+        const int o = has && next < outputCount() ? next++ : 0;
         if (has || roundToInt (getPadValue (p, outputIdx)) != 0)
         {
             beginPadGesture (p, outputIdx);

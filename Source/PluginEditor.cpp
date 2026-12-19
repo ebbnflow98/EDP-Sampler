@@ -8,12 +8,12 @@ SamplerEditor::SamplerEditor (SamplerProcessor& p)
 {
     setLookAndFeel (&lnf);
     addAndMakeVisible (content);
-    content.onPaint = [] (Graphics& g)
+    content.onPaint = [this] (Graphics& g)
     {
         g.fillAll (Theme::bg);
         g.setColour (Theme::text);
         g.setFont (Theme::font (17, true));
-        g.drawText ("EDP SAMPLER", 20, 14, 130, 28, Justification::centredLeft);
+        g.drawText (proc.kind == SamplerProcessor::drum ? "EDP DRUM RACK" : "EDP SAMPLER", 20, 14, 200, 28, Justification::centredLeft);
     };
     content.onResize = [this] { layoutContent(); };
     scale = jlimit (0.6f, 2.0f, p.uiScale);
@@ -42,7 +42,8 @@ SamplerEditor::SamplerEditor (SamplerProcessor& p)
     {
         b->setClickingTogglesState (true);
         b->setRadioGroupId (1);
-        content.addAndMakeVisible (b);
+        content.addChildComponent (b);
+        b->setVisible (! proc.fixedMode());       // EDP Sampler and EDP Drum Rack each have one mode
     }
     drumBtn.onClick = [this] { if (drumBtn.getToggleState()) { proc.setMode (SamplerProcessor::drum); showMode (SamplerProcessor::drum); } };
     keysBtn.onClick = [this] { if (keysBtn.getToggleState()) { proc.setMode (SamplerProcessor::keys); showMode (SamplerProcessor::keys); } };
@@ -363,9 +364,12 @@ void SamplerEditor::resized()
 void SamplerEditor::layoutContent()
 {
     auto top = content.getLocalBounds().reduced (16, 0).removeFromTop (56).withTrimmedTop (14).withTrimmedBottom (12);
-    top.removeFromLeft (130);
-    drumBtn.setBounds (top.removeFromLeft (70));
-    keysBtn.setBounds (top.removeFromLeft (70));
+    top.removeFromLeft (proc.fixedMode() ? 150 : 130);
+    if (! proc.fixedMode())
+    {
+        drumBtn.setBounds (top.removeFromLeft (70));
+        keysBtn.setBounds (top.removeFromLeft (70));
+    }
     drumBtn.setConnectedEdges (Button::ConnectedOnRight);
     keysBtn.setConnectedEdges (Button::ConnectedOnLeft);
     top.removeFromLeft (16);

@@ -26,46 +26,55 @@ else()
     FetchContent_MakeAvailable(JUCE)
 endif()
 
-juce_add_plugin(EdpSampler
-    COMPANY_NAME                "EDP"
-    PRODUCT_NAME                "EDP Sampler"
-    IS_SYNTH                    TRUE
-    NEEDS_MIDI_INPUT            TRUE
-    NEEDS_MIDI_OUTPUT           FALSE
-    IS_MIDI_EFFECT              FALSE
-    EDITOR_WANTS_KEYBOARD_FOCUS FALSE
-    VERSION                     ${EDP_VERSION}
-    COPY_PLUGIN_AFTER_BUILD     ${EDP_INSTALL_AFTER_BUILD}
-    VST3_COPY_DIR               "/Library/Audio/Plug-Ins/VST3"
-    AU_COPY_DIR                 "/Library/Audio/Plug-Ins/Components"
-    PLUGIN_MANUFACTURER_CODE    Dsmp
-    PLUGIN_CODE                 Sfz1
-    AU_MAIN_TYPE                kAudioUnitType_MusicDevice
-    VST3_CATEGORIES             Instrument Sampler
-    FORMATS                     AU VST3 Standalone)
+# Two plugins from the same code: EDP Sampler (multisampled instruments) and EDP Drum Rack (128 pads).
+# EDP Sampler keeps the original plugin ID, so existing projects still find it.
+function(edp_add_plugin target name code kind categories)
+    juce_add_plugin(${target}
+        COMPANY_NAME                "EDP"
+        PRODUCT_NAME                "${name}"
+        IS_SYNTH                    TRUE
+        NEEDS_MIDI_INPUT            TRUE
+        NEEDS_MIDI_OUTPUT           FALSE
+        IS_MIDI_EFFECT              FALSE
+        EDITOR_WANTS_KEYBOARD_FOCUS FALSE
+        VERSION                     ${EDP_VERSION}
+        COPY_PLUGIN_AFTER_BUILD     ${EDP_INSTALL_AFTER_BUILD}
+        VST3_COPY_DIR               "/Library/Audio/Plug-Ins/VST3"
+        AU_COPY_DIR                 "/Library/Audio/Plug-Ins/Components"
+        PLUGIN_MANUFACTURER_CODE    Dsmp
+        PLUGIN_CODE                 ${code}
+        AU_MAIN_TYPE                kAudioUnitType_MusicDevice
+        VST3_CATEGORIES             ${categories}
+        FORMATS                     AU VST3 Standalone)
 
-target_sources(EdpSampler PRIVATE
-    Source/PluginProcessor.cpp
-    Source/PluginEditor.cpp
-    Source/NativeText.cpp
-    Source/ReaperGlue.cpp)
-if(APPLE)
-    target_sources(EdpSampler PRIVATE Source/NativeText.mm)   # native text fields (typing spaces in REAPER)
-endif()
+    target_sources(${target} PRIVATE
+        Source/PluginProcessor.cpp
+        Source/PluginEditor.cpp
+        Source/NativeText.cpp
+        Source/ReaperGlue.cpp)
+    if(APPLE)
+        target_sources(${target} PRIVATE Source/NativeText.mm)   # native text fields (typing spaces in REAPER)
+    endif()
 
-target_compile_definitions(EdpSampler PUBLIC
-    EDP_VERSION_STRING="${EDP_VERSION}"
-    EDP_GITHUB_REPO="ebbnflow98/EDP-Sampler"
-    JUCE_WEB_BROWSER=0
-    JUCE_USE_CURL=0
-    JUCE_VST3_CAN_REPLACE_VST2=0
-    JUCE_DISPLAY_SPLASH_SCREEN=0)
+    target_compile_definitions(${target} PUBLIC
+        EDP_PLUGIN_KIND=${kind}
+        EDP_VERSION_STRING="${EDP_VERSION}"
+        EDP_GITHUB_REPO="ebbnflow98/EDP-Sampler"
+        JUCE_WEB_BROWSER=0
+        JUCE_USE_CURL=0
+        JUCE_VST3_CAN_REPLACE_VST2=0
+        JUCE_DISPLAY_SPLASH_SCREEN=0)
 
-target_link_libraries(EdpSampler
-    PRIVATE
-        juce::juce_audio_utils
-        juce::juce_dsp
-    PUBLIC
-        juce::juce_recommended_config_flags
-        juce::juce_recommended_lto_flags
-        juce::juce_recommended_warning_flags)
+    target_link_libraries(${target}
+        PRIVATE
+            juce::juce_audio_utils
+            juce::juce_dsp
+        PUBLIC
+            juce::juce_recommended_config_flags
+            juce::juce_recommended_lto_flags
+            juce::juce_recommended_warning_flags)
+endfunction()
+
+#              target        name             code  kind (0 drums, 1 keys)  VST3 categories
+edp_add_plugin(EdpSampler    "EDP Sampler"    Sfz1  1  "Instrument;Sampler")
+edp_add_plugin(EdpDrumRack   "EDP Drum Rack"  Drk1  0  "Instrument;Drum")

@@ -2,16 +2,16 @@
 
 DISCLAIMER: THIS IS 100% VIBECODED WITH CLAUDE. DO WITH THAT INFORMATION WHAT YOU WILL :)
 
-A sampler plugin (VST3 / AU / Standalone, built with JUCE 8) with two modes:
+Two sampler plugins (VST3 / AU / Standalone, built with JUCE 8) from the same code:
 
-- **Drum**: up to 128 pads, one per MIDI note, like Ableton's Drum Rack. You see 16 at a time; the strip on the left shows all 128 (blue = sample, red = missing, orange = selected) and moves the view when you click or drag it. The mouse wheel over the pads scrolls too. Each pad has its own sample, volume, pan, tuning, velocity amount, start/end markers, envelope, filter, one-shot or gate, choke group and reverse. The 16 pads on C1-D#2 (MIDI 36-51, marked "auto") are DAW parameters you can automate; the settings of all other pads are saved with the project but aren't automatable.
-- **Keys**: a multisampled instrument. Samples are mapped to key ranges and velocity ranges, like the Zone editor in Ableton's Sampler. Each zone has a root note, tuning, volume, pan, start offset, loop (Loop, or Hold loop: loops only while the key is held) and velocity crossfades. Instrument-wide volume, transpose, detune, velocity, bend range, envelope and filter can be automated. Sustain pedal and pitch bend work.
+- **EDP Drum Rack**: up to 128 pads, one per MIDI note, like Ableton's Drum Rack. You see 16 at a time; the strip on the left shows all 128 (blue = sample, red = missing, orange = selected) and moves the view when you click or drag it. The mouse wheel over the pads scrolls too. Each pad has its own sample, volume, pan, tuning, velocity amount, start/end markers, envelope, filter, one-shot or gate, choke group and reverse. The 16 pads on C1-D#2 (MIDI 36-51, marked "auto") are DAW parameters you can automate; the settings of all other pads are saved with the project but aren't automatable.
+- **EDP Sampler**: a multisampled instrument. Samples are mapped to key ranges and velocity ranges, like the Zone editor in Ableton's Sampler. Each zone has a root note, tuning, volume, pan, start offset, loop (Loop, or Hold loop: loops only while the key is held) and velocity crossfades. Instrument-wide volume, transpose, detune, velocity, bend range, envelope and filter can be automated. Sustain pedal and pitch bend work.
 
 Kits and instruments are saved as **SFZ** files, a plain-text format many samplers read.
 
 ## Using it
 
-- **Switch modes** with Drum / Keys at the top. Each mode keeps its own kit or instrument.
+- Below, **Drum** means EDP Drum Rack and **Keys** means EDP Sampler. Both share the preset list, tags and update settings. Projects saved before the split that used EDP Sampler's Drum mode still open in EDP Sampler as drums, with their settings (all through Main, since EDP Sampler has one output); to get the 17 outputs and automatable pads back, save the kit and load it into EDP Drum Rack.
 - **Drum**: drag audio files (or a folder) onto pads; dropping several fills the following pads, up to the last note. Click a pad to hear it. Right-click a pad to clear it.
 - **Tabs (Drum)**: under the waveform, **Sound** has a pad's Sample, Envelope and Filter settings; **Loop** has its playback points and looping; **Scratch / Output** has Scratch and Output.
 - **Window size**: drag the plugin's bottom-right corner to scale the whole interface (60% to 200%); it keeps its shape, and the size is saved with the project.
@@ -40,19 +40,20 @@ What's read from SFZ files: `<control>` `<global>` `<master>` `<group>` `<region
 
 ## Install
 
-Download `EDP-Sampler-macOS.zip` from the [latest release](https://github.com/ebbnflow98/EDP-Sampler/releases/latest), unzip it, and copy `EDP Sampler.vst3` to `/Library/Audio/Plug-Ins/VST3` and `EDP Sampler.component` to `/Library/Audio/Plug-Ins/Components`. Files downloaded with a browser are quarantined by macOS, and the builds aren't signed by Apple, so run this once in Terminal:
+Download `EDP-Sampler-macOS.zip` from the [latest release](https://github.com/ebbnflow98/EDP-Sampler/releases/latest), unzip it, and copy the two `.vst3` bundles (`EDP Sampler.vst3`, `EDP Drum Rack.vst3`) to `/Library/Audio/Plug-Ins/VST3` and the two `.component` bundles to `/Library/Audio/Plug-Ins/Components`. Files downloaded with a browser are quarantined by macOS, and the builds aren't signed by Apple, so run this once in Terminal:
 
 ```bash
-xattr -dr com.apple.quarantine /Library/Audio/Plug-Ins/VST3/"EDP Sampler.vst3" /Library/Audio/Plug-Ins/Components/"EDP Sampler.component"
+cd /Library/Audio/Plug-Ins
+xattr -dr com.apple.quarantine VST3/"EDP Sampler.vst3" VST3/"EDP Drum Rack.vst3" Components/"EDP Sampler.component" Components/"EDP Drum Rack.component"
 ```
 
 ## Updates
 
-When the plugin's window opens, it checks this repository for a newer release (at most once a day, in the background). If there is one, an **Update to v...** button appears in the top bar: it downloads the release and installs it over the installed VST3 and AU, which takes effect the next time you start REAPER. Click the version under the title for **Check for updates now**, **Check for updates on startup** (on/off) and the releases page. Installing needs permission to write to the plug-in folders: if `/Library/Audio/Plug-Ins/...` belongs to root, run `sudo chown -R "$USER" /Library/Audio/Plug-Ins/VST3 /Library/Audio/Plug-Ins/Components` once.
+When the plugin's window opens, it checks this repository for a newer release (at most once a day, in the background). If there is one, an **Update to v...** button appears in the top bar: it downloads the release and installs both plugins over the installed VST3s and AUs (one that isn't installed yet goes next to the other), which takes effect the next time you start REAPER. Click the version under the title for **Check for updates now**, **Check for updates on startup** (on/off) and the releases page. Installing needs permission to write to the plug-in folders: if `/Library/Audio/Plug-Ins/...` belongs to root, run `sudo chown -R "$USER" /Library/Audio/Plug-Ins/VST3 /Library/Audio/Plug-Ins/Components` once.
 
 ## Publish a new version
 
-Change the version in `CMakeLists.txt` (`set(EDP_VERSION "1.0.1" ...)`), commit and push to `main`. `.github/workflows/build-macos.yml` builds a universal VST3 and AU (Apple Silicon + Intel) on GitHub's Mac machines and, since that version has no release yet, publishes release `v1.0.1` with `EDP-Sampler-macOS.zip`, which the update checker finds. Pushes that keep the same version only run a test build. You can also start it from the **Actions** tab (**Build and release** > **Run workflow**), or push a tag `v1.0.1`.
+Change the version in `CMakeLists.txt` (`set(EDP_VERSION "1.0.1" ...)`), commit and push to `main`. `.github/workflows/build-macos.yml` builds both plugins as universal VST3s and AUs (Apple Silicon + Intel) on GitHub's Mac machines and, since that version has no release yet, publishes release `v1.0.1` with `EDP-Sampler-macOS.zip`, which the update checker finds. Pushes that keep the same version only run a test build. You can also start it from the **Actions** tab (**Build and release** > **Run workflow**), or push a tag `v1.0.1`.
 
 ## Build on macOS
 
@@ -60,10 +61,10 @@ You need Apple's command-line tools (`xcode-select --install`) and CMake (`brew 
 
 ```bash
 cmake -B build -DCMAKE_BUILD_TYPE=Release
-cmake --build build --config Release --target EdpSampler_VST3 -j8
+cmake --build build --config Release --target EdpSampler_VST3 EdpDrumRack_VST3 -j8
 ```
 
-The first configure downloads JUCE. The plugin is copied to `/Library/Audio/Plug-Ins/VST3/EDP Sampler.vst3` automatically (the AU to `/Library/Audio/Plug-Ins/Components`). If the copy step says "Permission denied", copy it with `sudo cp -R "build/EdpSampler_artefacts/Release/VST3/EDP Sampler.vst3" /Library/Audio/Plug-Ins/VST3/`. Use `--target EdpSampler_AU` for the Audio Unit, or `EdpSampler_Standalone` for an app. Add `-DEDP_VERSION=1.2.3` to the first line to build a particular version number (it's what the update checker compares).
+The first configure downloads JUCE. The plugins are copied to `/Library/Audio/Plug-Ins/VST3` automatically (the AUs to `/Library/Audio/Plug-Ins/Components`). If the copy step says "Permission denied", copy them with `sudo cp -R build/*_artefacts/Release/VST3/*.vst3 /Library/Audio/Plug-Ins/VST3/`. Use `EdpSampler_AU` / `EdpDrumRack_AU` for the Audio Units, or `EdpSampler_Standalone` / `EdpDrumRack_Standalone` for apps. Add `-DEDP_VERSION=1.2.3` to the first line to build a particular version number (it's what the update checker compares).
 
 ## License
 
@@ -75,7 +76,7 @@ EDP Sampler is free software under the GNU Affero General Public License v3 (or 
 Source/Model.h            samples, zones, pads, note names
 Source/Sfz.h              SFZ reading and writing, Collect
 Source/Voice.h            one playing note: interpolation, loops, envelope, filter, choke
-Source/PluginProcessor.*  parameters, MIDI, modes, files, missing samples, auto-map, undo
+Source/PluginProcessor.*  parameters, MIDI, modes (which plugin: EDP_PLUGIN_KIND), files, missing samples, auto-map, undo
 Source/UI.h               look and feel, knobs, fields, waveform
 Source/Updater.h          update check and install from GitHub releases
 Source/ReaperGlue.cpp     REAPER's API (making tracks for outputs)

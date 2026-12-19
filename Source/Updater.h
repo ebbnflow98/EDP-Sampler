@@ -124,6 +124,29 @@ namespace Updater
         return {};
     }
 
+    // Where each plugin in the download goes: over the installed copy (the running one first), else next to the
+    // other installed plugins (a plugin that's new, like EDP Drum Rack after the split, goes with EDP Sampler),
+    // else /Library/Audio/Plug-Ins.
+    inline std::map<juce::String, juce::File> installTargets (const juce::File& running)
+    {
+        const juce::StringArray products { "EDP Sampler", "EDP Drum Rack" };
+        const std::pair<const char*, const char*> formats[] { { ".vst3", "VST3" }, { ".component", "Components" } };
+        juce::File root;       // the Plug-Ins folder already in use, if any
+        for (auto& pr : products)
+            for (auto& [ext, folder] : formats)
+                if (auto f = installedBundle (pr + ext, folder, running); f != juce::File() && root == juce::File())
+                    root = f.getParentDirectory().getParentDirectory();
+        if (root == juce::File()) root = juce::File ("/Library/Audio/Plug-Ins");
+        std::map<juce::String, juce::File> t;
+        for (auto& pr : products)
+            for (auto& [ext, folder] : formats)
+            {
+                auto f = installedBundle (pr + ext, folder, running);
+                t[pr + ext] = f != juce::File() ? f : root.getChildFile (folder).getChildFile (pr + ext);
+            }
+        return t;
+    }
+
     // Unzips (macOS: ditto, which keeps permissions and signatures), then swaps each bundle in place:
     // the new copy goes in next to the old one first, so a failure leaves the old one as it was.
     // `targets`: bundle name ("EDP Sampler.vst3") -> where it goes. Returns an empty string on success.
@@ -174,7 +197,7 @@ namespace Updater
             installed.add (target.getFullPathName());
         }
         work.deleteRecursively();
-        if (installed.isEmpty() && problems.isEmpty()) return "The download didn't contain EDP Sampler";
+        if (installed.isEmpty() && problems.isEmpty()) return "The download didn't contain the plugins";
         return problems.trim();
     }
 
@@ -272,14 +295,7 @@ namespace Updater
             juce::StringArray done;
             if (download (r.zipUrl, zip, [] (float p) { state().progress = p; }, error))
             {
-                auto vst3 = installedBundle ("EDP Sampler.vst3", "VST3", running);
-                auto au = installedBundle ("EDP Sampler.component", "Components", running);
-                // a format that isn't installed yet goes next to the other one
-                if (au == juce::File() && vst3 != juce::File()) au = vst3.getParentDirectory().getSiblingFile ("Components").getChildFile ("EDP Sampler.component");
-                if (vst3 == juce::File() && au != juce::File()) vst3 = au.getParentDirectory().getSiblingFile ("VST3").getChildFile ("EDP Sampler.vst3");
-                if (vst3 == juce::File()) vst3 = juce::File ("/Library/Audio/Plug-Ins/VST3/EDP Sampler.vst3");
-                if (au == juce::File()) au = juce::File ("/Library/Audio/Plug-Ins/Components/EDP Sampler.component");
-                error = install (zip, { { "EDP Sampler.vst3", vst3 }, { "EDP Sampler.component", au } }, done);
+                error = install (zip, installTargets (running), done);
                 zip.deleteFile();
             }
             juce::MessageManager::callAsync ([r, error, done]

@@ -45,17 +45,20 @@ jobs:
           done
           exit 1
 
-      - name: "Build VST3 and AU (universal: Apple Silicon + Intel)"
-        run: cmake --build build --config Release --target EdpSampler_VST3 EdpSampler_AU -j4
+      - name: "Build VST3 and AU of both plugins (universal: Apple Silicon + Intel)"
+        run: cmake --build build --config Release --target EdpSampler_VST3 EdpSampler_AU EdpDrumRack_VST3 EdpDrumRack_AU -j4
 
       - name: Sign (ad hoc) and zip
         run: |
-          cd build/EdpSampler_artefacts/Release
-          codesign --force --deep --sign - "VST3/EDP Sampler.vst3" "AU/EDP Sampler.component"
-          mkdir -p "$RUNNER_TEMP/EDP Sampler"
-          ditto "VST3/EDP Sampler.vst3" "$RUNNER_TEMP/EDP Sampler/EDP Sampler.vst3"
-          ditto "AU/EDP Sampler.component" "$RUNNER_TEMP/EDP Sampler/EDP Sampler.component"
-          ditto -c -k --keepParent "$RUNNER_TEMP/EDP Sampler" "$GITHUB_WORKSPACE/EDP-Sampler-macOS.zip"
+          out="$RUNNER_TEMP/EDP Plugins"
+          mkdir -p "$out"
+          for p in "EDP Sampler:EdpSampler" "EDP Drum Rack:EdpDrumRack"; do
+            name="${p%%:*}"; dir="build/${p##*:}_artefacts/Release"
+            codesign --force --deep --sign - "$dir/VST3/$name.vst3" "$dir/AU/$name.component"
+            ditto "$dir/VST3/$name.vst3" "$out/$name.vst3"
+            ditto "$dir/AU/$name.component" "$out/$name.component"
+          done
+          ditto -c -k --keepParent "$out" "$GITHUB_WORKSPACE/EDP-Sampler-macOS.zip"
 
       - uses: actions/upload-artifact@v4
         with:
