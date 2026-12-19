@@ -750,6 +750,8 @@ private:
         auto& e = shown[(size_t) row];
         if (e.isFolder)
         {
+            g.setColour (selected ? Theme::accent.withAlpha (0.18f) : juce::Colour (0xff26262b));
+            g.fillRect (0, 0, w, h);
             const int x = 8 + e.depth * 16;
             const bool open = ! collapsed.count (e.file.getFullPathName()) || search.getText().trim().isNotEmpty() || ! tagBar.active.isEmpty();
             juce::Path tri;
@@ -758,9 +760,27 @@ private:
             else tri.addTriangle (cx - 2, cy - 4, cx - 2, cy + 4, cx + 3, cy);
             g.setColour (Theme::dim);
             g.fillPath (tri);
+            // a folder icon (open when the folder is), so folders read differently from presets
+            {
+                const float fx = (float) x + 15, fy = (float) h / 2 - 6, fw = 16, fh = 12;
+                const auto folderCol = juce::Colour (0xffd9a441);
+                juce::Path back;
+                back.startNewSubPath (fx, fy + 1);
+                back.lineTo (fx + 5.5f, fy + 1); back.lineTo (fx + 7, fy + 2.5f); back.lineTo (fx + fw, fy + 2.5f);
+                back.lineTo (fx + fw, fy + fh); back.lineTo (fx, fy + fh); back.closeSubPath();
+                g.setColour (folderCol.withAlpha (0.55f)); g.fillPath (back);
+                juce::Path front;
+                if (open)
+                {
+                    front.startNewSubPath (fx + 2.5f, fy + 5); front.lineTo (fx + fw + 1.5f, fy + 5);
+                    front.lineTo (fx + fw - 1, fy + fh); front.lineTo (fx, fy + fh); front.closeSubPath();
+                }
+                else front.addRectangle (fx, fy + 4, fw, fh - 4);
+                g.setColour (folderCol); g.fillPath (front);
+            }
             g.setColour (Theme::text);
             g.setFont (Theme::font (13, true));
-            g.drawText (e.label, x + 16, 0, w - x - 60, h, juce::Justification::centredLeft);
+            g.drawText (e.label, x + 38, 0, w - x - 80, h, juce::Justification::centredLeft);
             g.setColour (Theme::dim);
             g.setFont (Theme::font (11));
             g.drawText (juce::String (e.count), w - 50, 0, 40, h, juce::Justification::centredRight);
@@ -768,7 +788,7 @@ private:
             g.fillRect (0, h - 1, w, 1);
             return;
         }
-        const int x0 = folderView ? 8 + e.depth * 16 + 16 : 10;
+        const int x0 = folderView ? 8 + e.depth * 16 + 15 : 10;
         const int y0 = folderView ? (h - 18) / 2 : 3;
         if (selected) { g.setColour (Theme::accent.withAlpha (0.25f)); g.fillRect (0, 0, w, h); }
         const bool other = e.kind != PresetLibrary::unknown && e.kind != (proc.getMode() == SamplerProcessor::drum ? PresetLibrary::drum : PresetLibrary::keys);
