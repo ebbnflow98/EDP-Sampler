@@ -546,10 +546,10 @@ namespace Sfz
     {
         juce::StringArray L;
         L.add ("// " + name);
-        L.add ("// Drum kit saved by EDP Sampler (Drum mode). Each pad is a MIDI note; a pad with several layers has one region per layer.");
+        L.add ("// Drum kit saved by EDP Drum Rack (Drum mode). Each pad is a MIDI note; a pad with several layers has one region per layer.");
         L.add ("// Sample paths are relative to this file.");
         L.add ("// Layers: locc/hicc = the layer's Selector range (on the CC that drives the pad's Selector, CC 102 if none), lovel/hivel = velocity.");
-        L.add ("// edp_* opcodes are read only by EDP Sampler: edp_mapN = a MIDI controller mapping (setting:source:channel:min:max),");
+        L.add ("// edp_* opcodes are read only by EDP Drum Rack: edp_mapN = a MIDI controller mapping (setting:source:channel:min:max),");
         L.add ("// edp_sel = the pad's Selector, edp_layers = how matching layers play, edp_lvol / edp_ltune = a layer's own volume / tune,");
         L.add ("// edp_scratch / edp_pos = the pad's Scratch mode and Position.");
         L.add ("");

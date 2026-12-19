@@ -877,6 +877,15 @@ private:
             if (! many && entry.exists) m.addItem (9, "Load", entry.file != proc.getKitFile());
             m.addSubMenu (many ? "Tags (all " + juce::String ((int) targets.size()) + ")" : juce::String ("Tags"), tags);
             m.addItem (8, "Select all shown", shown.size() > 1);
+            {
+                // kit or instrument, when the guess is wrong (ticked: what they all are)
+                bool allKit = true, allKeys = true, anySet = false;
+                for (auto& t : targets) { allKit &= t.kind == PresetLibrary::drum; allKeys &= t.kind == PresetLibrary::keys; anySet |= t.kindSet; }
+                m.addSeparator();
+                m.addItem (10, "Treat as kit", true, allKit);
+                m.addItem (11, "Treat as instrument", true, allKeys);
+                if (anySet) m.addItem (12, "Detect automatically");
+            }
             m.addSeparator();
             if (! many && ! entry.exists)
             {
@@ -908,6 +917,7 @@ private:
                 if (r == 7) safe->searchForMissing();
                 if (r == 8) safe->selectAllShown();
                 if (r == 9) { if (entry.exists) safe->loadLater (entry.file); else safe->locate (entry.file); }
+                if (r >= 10 && r <= 12) safe->treatAs (files, r == 10 ? PresetLibrary::drum : r == 11 ? PresetLibrary::keys : PresetLibrary::unknown);
                 if (r >= 100 && r - 100 < all.size()) safe->toggleTagOn (targets, all[r - 100]);
             });
             return;
@@ -918,6 +928,23 @@ private:
     }
 
 public:
+    // Right-click > Treat as kit / instrument / Detect automatically
+    void treatAs (const juce::Array<juce::File>& files, int kind)
+    {
+        lib.setKind (files, kind);
+        const int n = files.size();
+        const bool d = proc.getMode() == SamplerProcessor::drum;
+        refresh ([this, files, kind, n, d]
+        {
+            if (onStatus == nullptr) return;
+            const auto what = n == 1 ? files[0].getFileNameWithoutExtension() : juce::String (n) + " presets";
+            if (kind == PresetLibrary::unknown) { onStatus (what + ": detected automatically"); return; }
+            const bool other = (kind == PresetLibrary::drum) != d && ! allKinds.getToggleState();
+            onStatus (what + (kind == PresetLibrary::drum ? ": kit" : ": instrument")
+                      + (other ? juce::String (d ? " (in EDP Sampler's list)" : " (in EDP Drum Rack's list)") : juce::String()));
+        });
+    }
+
     // After Add folder: say what was found (in every subfolder), and show the other kind if that's all there is.
     void folderAdded (const juce::File& dir)
     {

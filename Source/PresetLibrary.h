@@ -15,6 +15,7 @@ public:
     {
         juce::File file;
         int kind = unknown;
+        bool kindSet = false;      // kit or instrument chosen by hand (Treat as...), not detected
         bool inFolder = false;     // found by scanning a folder (rather than added by load / save)
         bool exists = true;
         juce::StringArray tags;
@@ -268,10 +269,12 @@ public:
     static std::vector<Entry> scan (const juce::ValueTree& lib, std::vector<KindUpdate>& kindUpdates, const std::atomic<bool>* cancel = nullptr)
     {
         std::map<juce::String, std::pair<juce::String, int>> kinds;   // path -> (mtime, kind)
+        std::map<juce::String, int> setKinds;                         // path -> kind chosen by hand
         std::map<juce::String, juce::StringArray> tags;
         for (auto c : lib)
         {
-            if (c.hasType ("KIND")) kinds[c["path"].toString()] = { c["mt"].toString(), (int) c["kind"] };
+            if (c.hasType ("KIND") && (int) c.getProperty ("v", 1) == detectVersion) kinds[c["path"].toString()] = { c["mt"].toString(), (int) c["kind"] };
+            else if (c.hasType ("SETKIND")) setKinds[c["path"].toString()] = (int) c["kind"];
             else if (c.hasType ("TAGS")) tags[c["path"].toString()] = juce::StringArray::fromTokens (c["tags"].toString(), ",", "");
         }
         auto kindOf = [&] (const juce::File& f)
@@ -325,10 +328,29 @@ public:
         for (auto& [p, e] : byPath)
         {
             if (auto it = tags.find (p); it != tags.end()) e.tags = it->second;
+            if (auto it = setKinds.find (p); it != setKinds.end()) { e.kind = it->second; e.kindSet = true; }
             out.push_back (e);
         }
         std::sort (out.begin(), out.end(), sortsBefore);
         return out;
+    }
+
+    // Treat these presets as kits (drum) or instruments (keys) whatever their contents say; unknown = detect again.
+    void setKind (const juce::Array<juce::File>& files, int kind)
+    {
+        auto lib = load();
+        std::set<juce::String> paths;
+        for (auto& f : files) paths.insert (f.getFullPathName());
+        for (int i = lib.getNumChildren(); --i >= 0;)
+        {
+            auto c = lib.getChild (i);
+            if (! paths.count (c["path"].toString())) continue;
+            if (c.hasType ("SETKIND")) lib.removeChild (i, nullptr);
+            else if (c.hasType ("FILE")) c.removeProperty ("kind", nullptr);   // what it was last loaded as doesn't count either
+        }
+        if (kind != unknown)
+            for (auto& p : paths) lib.appendChild (juce::ValueTree ("SETKIND", { { "path", p }, { "kind", kind } }), nullptr);
+        save (lib);
     }
 
     // Remembers what a scan worked out (one save).
@@ -341,10 +363,10 @@ public:
         for (auto& u : updates)
         {
             auto it = nodes.find (u.path);
-            if (it != nodes.end()) { it->second.setProperty ("mt", u.mt, nullptr); it->second.setProperty ("kind", u.kind, nullptr); }
+            if (it != nodes.end()) { it->second.setProperty ("mt", u.mt, nullptr); it->second.setProperty ("kind", u.kind, nullptr); it->second.setProperty ("v", detectVersion, nullptr); }
             else
             {
-                juce::ValueTree k ("KIND", { { "path", u.path }, { "mt", u.mt }, { "kind", u.kind } });
+                juce::ValueTree k ("KIND", { { "path", u.path }, { "mt", u.mt }, { "kind", u.kind }, { "v", detectVersion } });
                 lib.appendChild (k, nullptr);
                 nodes[u.path] = k;
             }
@@ -369,7 +391,9 @@ public:
         return out;
     }
 
-    // Is this .sfz a drum kit (one sample per key) or a keys instrument?
+    // Is this .sfz a drum kit (one sample per key) or a keys instrument? Files EDP saved say which; others are judged
+    // by most of their samples, so a kit with a looped pad or a pad over a few keys is still a kit.
+    static constexpr int detectVersion = 2;     // bump when detectKind changes, so remembered answers are worked out again
     static int detectKind (const juce::File& f)
     {
         auto text = f.loadFileAsString();
@@ -378,12 +402,16 @@ public:
         auto parsed = Sfz::parseText (text, f.getParentDirectory());
         if (parsed.regions.empty()) return unknown;
         std::set<int> notes;
+        int ranged = 0, looped = 0;
+        const int n = (int) parsed.regions.size();
         for (auto& r : parsed.regions)
         {
             const int lo = r.key ("lokey", 0), hi = r.key ("hikey", 127);
-            if (lo != hi || r.has ("loop_start") || r.str ("loop_mode").startsWith ("loop_")) return keys;
+            if (lo != hi) ++ranged;
+            if (r.has ("loop_start") || r.str ("loop_mode").startsWith ("loop_")) ++looped;
             notes.insert (lo);
         }
+        if (ranged * 2 > n || looped * 2 > n) return keys;       // mostly key ranges, or mostly looped: an instrument
         // one sample per key: a kit, unless it's a chromatic run of pitched notes (a sampled piano, say)
         return notes.size() >= 24 && *notes.rbegin() - *notes.begin() + 1 == (int) notes.size() ? keys : drum;
     }
@@ -494,6 +522,7 @@ private:
             const auto p = c["path"].toString();
             if (c.hasType ("TAGS") && (p == a || p == b)) lib.removeChild (i, nullptr);
             else if (c.hasType ("KIND") && p == a) lib.removeChild (i, nullptr);
+            else if (c.hasType ("SETKIND") && p == a) c.setProperty ("path", b, nullptr);
             else if (c.hasType ("FILE") && p == a) { if (hasFile) lib.removeChild (i, nullptr); else c.setProperty ("path", b, nullptr); }
         }
         if (! tags.isEmpty()) lib.appendChild (juce::ValueTree ("TAGS", { { "path", b }, { "tags", tags.joinIntoString (",") } }), nullptr);
