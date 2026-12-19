@@ -1,5 +1,7 @@
 # EDP Sampler
 
+DISCLAIMER: THIS IS 100% VIBECODED WITH CLAUDE. DO WITH THAT INFORMATION WHAT YOU WILL :)
+
 A sampler plugin (VST3 / AU / Standalone, built with JUCE 8) with two modes:
 
 - **Drum**: up to 128 pads, one per MIDI note, like Ableton's Drum Rack. You see 16 at a time; the strip on the left shows all 128 (blue = sample, red = missing, orange = selected) and moves the view when you click or drag it. The mouse wheel over the pads scrolls too. Each pad has its own sample, volume, pan, tuning, velocity amount, start/end markers, envelope, filter, one-shot or gate, choke group and reverse. The 16 pads on C1-D#2 (MIDI 36-51, marked "auto") are DAW parameters you can automate; the settings of all other pads are saved with the project but aren't automatable.
