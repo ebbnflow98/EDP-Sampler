@@ -8,6 +8,7 @@ on:
   push:
     branches: [ main ]
     tags: [ 'v*' ]
+    paths-ignore: [ '**.md', 'LICENSE', '.gitignore' ]   # editing the README etc. doesn't need a build
   workflow_dispatch:
 
 permissions:
@@ -36,7 +37,13 @@ jobs:
           fi
 
       - name: Configure
-        run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DEDP_VERSION="$VERSION" -DEDP_INSTALL_AFTER_BUILD=OFF
+        # downloads JUCE from GitHub; try again if GitHub has a hiccup
+        run: |
+          for i in 1 2 3; do
+            cmake -B build -DCMAKE_BUILD_TYPE=Release -DEDP_VERSION="$VERSION" -DEDP_INSTALL_AFTER_BUILD=OFF && exit 0
+            rm -rf build; sleep 30
+          done
+          exit 1
 
       - name: "Build VST3 and AU (universal: Apple Silicon + Intel)"
         run: cmake --build build --config Release --target EdpSampler_VST3 EdpSampler_AU -j4
