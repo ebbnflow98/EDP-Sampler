@@ -1,0 +1,538 @@
+#pragma once
+
+#include "Sfz.h"
+#include <juce_data_structures/juce_data_structures.h>
+
+// The list of .sfz presets, shared by every copy of the plugin on this computer.
+// Kept in ~/Library/Application Support/EDP Sampler/Library.settings (macOS).
+// It holds files you loaded or saved, and folders whose .sfz files are listed too.
+class PresetLibrary
+{
+public:
+    enum Kind { unknown = -1, drum = 0, keys = 1 };
+
+    struct Entry
+    {
+        juce::File file;
+        int kind = unknown;
+        bool inFolder = false;     // found by scanning a folder (rather than added by load / save)
+        bool exists = true;
+        juce::StringArray tags;
+        bool isFolder = false;     // folder view: a folder row (file = the folder)
+        int depth = 0, count = 0;  // folder view: indent; presets inside a folder
+        juce::String label;        // folder view: the folder's name (may be "A/B" for a chain)
+        bool hasTag (const juce::String& t) const { for (auto& x : tags) if (x.equalsIgnoreCase (t)) return true; return false; }
+        juce::String name() const
+        {
+            if (isFolder) return label;
+            auto n = file.getFileName();
+            for (auto ext : { ".sfz.txt", ".sfz", ".txt" })
+                if (n.endsWithIgnoreCase (ext)) return n.dropLastCharacters ((int) strlen (ext));
+            return n;
+        }
+    };
+
+    static juce::File& settingsFileOverride() { static juce::File f; return f; }   // for tests
+
+    PresetLibrary()
+    {
+        juce::PropertiesFile::Options o;
+        o.applicationName = "Library";
+        o.filenameSuffix = ".settings";
+        o.folderName = "EDP Sampler";
+        o.osxLibrarySubFolder = "Application Support";
+        o.commonToAllUsers = false;
+        props = settingsFileOverride() != juce::File() ? std::make_unique<juce::PropertiesFile> (settingsFileOverride(), o)
+                                                       : std::make_unique<juce::PropertiesFile> (o);
+    }
+
+    juce::File settingsFile() const { return props->getFile(); }
+
+    // small panel settings (view mode, closed folders)
+    juce::String getSetting (const juce::String& key, const juce::String& fallback = {}) { props->reload(); return props->getValue (key, fallback); }
+    void setSetting (const juce::String& key, const juce::String& value) { props->reload(); props->setValue (key, value); props->saveIfNeeded(); }
+
+    // Files you load or save join the list.
+    void addFile (const juce::File& f, int kind)
+    {
+        auto lib = load();
+        auto path = f.getFullPathName();
+        for (auto c : lib) if (c.hasType ("FILE") && c["path"].toString() == path) { c.setProperty ("kind", kind, nullptr); save (lib); return; }
+        lib.appendChild (juce::ValueTree ("FILE", { { "path", path }, { "kind", kind } }), nullptr);
+        save (lib);
+    }
+
+    void removeFile (const juce::File& f)
+    {
+        auto lib = load();
+        for (int i = lib.getNumChildren(); --i >= 0;)
+            if (lib.getChild (i).hasType ("FILE") && lib.getChild (i)["path"].toString() == f.getFullPathName()) lib.removeChild (i, nullptr);
+        save (lib);
+    }
+
+    void addFolder (const juce::File& dir)
+    {
+        auto lib = load();
+        for (auto c : lib) if (c.hasType ("FOLDER") && c["path"].toString() == dir.getFullPathName()) return;
+        lib.appendChild (juce::ValueTree ("FOLDER", { { "path", dir.getFullPathName() } }), nullptr);
+        save (lib);
+    }
+
+    void removeFolder (const juce::File& dir)
+    {
+        auto lib = load();
+        for (int i = lib.getNumChildren(); --i >= 0;)
+            if (lib.getChild (i).hasType ("FOLDER") && lib.getChild (i)["path"].toString() == dir.getFullPathName()) lib.removeChild (i, nullptr);
+        save (lib);
+    }
+
+    //==========================================================================
+    // Tags: kept here, by file, so your .sfz files aren't changed.
+    static juce::String cleanTag (juce::String t) { return t.removeCharacters (",\n\r\t").trim().substring (0, 40); }
+
+    // Tag colours. Each tag gets one from this palette automatically (the same name always gets the same colour);
+    // picking one by hand is remembered.
+    struct Swatch { const char* name; juce::uint32 argb; };
+    static const std::vector<Swatch>& palette()
+    {
+        static const std::vector<Swatch> p {
+            { "Red", 0xffff6b6b }, { "Orange", 0xffffa94d }, { "Yellow", 0xffffd43b }, { "Green", 0xff69db7c },
+            { "Teal", 0xff38d9a9 }, { "Blue", 0xff4dabf7 }, { "Indigo", 0xff748ffc }, { "Purple", 0xffb197fc },
+            { "Pink", 0xfff783ac }, { "Grey", 0xffadb5bd } };
+        return p;
+    }
+
+    static juce::Colour autoColour (const juce::String& tag)
+    {
+        juce::uint32 h = 2166136261u;
+        for (auto c : tag.toLowerCase()) { h ^= (juce::uint32) c; h *= 16777619u; }
+        return juce::Colour (palette()[h % (juce::uint32) (palette().size() - 1)].argb);   // grey is only by choice
+    }
+
+    // every tag's colour, for drawing (one read of the library)
+    std::map<juce::String, juce::Colour> tagColours()
+    {
+        std::map<juce::String, juce::Colour> picked, out;   // lower-case tag -> colour
+        auto lib = load();
+        for (auto c : lib)
+            if (c.hasType ("TAGCOLOUR")) picked[c["tag"].toString().toLowerCase()] = juce::Colour::fromString (c["colour"].toString());
+        for (auto c : lib)
+            if (c.hasType ("TAGS"))
+                for (auto& t : juce::StringArray::fromTokens (c["tags"].toString(), ",", ""))
+                {
+                    const auto k = t.toLowerCase();
+                    if (out.count (k)) continue;
+                    auto it = picked.find (k);
+                    out[k] = it != picked.end() ? it->second : autoColour (t);
+                }
+        return out;
+    }
+
+    juce::Colour tagColour (const juce::String& tag) { return colourIn (load(), tag); }
+
+    void setTagColour (const juce::String& tag, juce::Colour c)
+    {
+        auto lib = load();
+        removeColour (lib, tag);
+        lib.appendChild (juce::ValueTree ("TAGCOLOUR", { { "tag", tag }, { "colour", c.toString() } }), nullptr);
+        save (lib);
+    }
+
+    juce::StringArray tagsFor (const juce::File& f)
+    {
+        return tagsIn (load(), f.getFullPathName());
+    }
+
+    void setTags (const juce::File& f, juce::StringArray tags)
+    {
+        auto lib = load();
+        juce::StringArray clean;
+        for (auto& t : tags) { auto c = cleanTag (t); if (c.isNotEmpty() && ! clean.contains (c, true)) clean.add (c); }
+        for (int i = lib.getNumChildren(); --i >= 0;)
+            if (lib.getChild (i).hasType ("TAGS") && lib.getChild (i)["path"].toString() == f.getFullPathName()) lib.removeChild (i, nullptr);
+        if (! clean.isEmpty())
+            lib.appendChild (juce::ValueTree ("TAGS", { { "path", f.getFullPathName() }, { "tags", clean.joinIntoString (",") } }), nullptr);
+        save (lib);
+    }
+
+    // Adds (or removes) a tag on many presets at once; with an empty tag and add == false, removes all their tags.
+    void changeTags (const juce::Array<juce::File>& files, const juce::String& tag, bool add)
+    {
+        const auto t = cleanTag (tag);
+        auto lib = load();
+        std::map<juce::String, juce::ValueTree> nodes;
+        for (auto c : lib) if (c.hasType ("TAGS")) nodes[c["path"].toString()] = c;
+        for (auto& f : files)
+        {
+            const auto path = f.getFullPathName();
+            auto it = nodes.find (path);
+            auto tags = it != nodes.end() ? juce::StringArray::fromTokens (it->second["tags"].toString(), ",", "") : juce::StringArray();
+            if (t.isEmpty() && ! add) tags.clear();
+            else if (add) tags.addIfNotAlreadyThere (t, true);
+            else tags.removeString (t, true);
+            if (it != nodes.end())
+            {
+                if (tags.isEmpty()) { lib.removeChild (it->second, nullptr); nodes.erase (it); }
+                else it->second.setProperty ("tags", tags.joinIntoString (","), nullptr);
+            }
+            else if (! tags.isEmpty())
+            {
+                juce::ValueTree n ("TAGS", { { "path", path }, { "tags", tags.joinIntoString (",") } });
+                lib.appendChild (n, nullptr);
+                nodes[path] = n;
+            }
+        }
+        save (lib);
+    }
+
+    void toggleTag (const juce::File& f, const juce::String& tag)
+    {
+        auto t = tagsFor (f);
+        const int i = t.indexOf (tag, true);
+        if (i >= 0) t.remove (i); else t.add (tag);
+        setTags (f, t);
+    }
+
+    // every tag in use, sorted
+    juce::StringArray allTags()
+    {
+        juce::StringArray out;
+        for (auto c : load())
+            if (c.hasType ("TAGS"))
+                for (auto& t : juce::StringArray::fromTokens (c["tags"].toString(), ",", ""))
+                    if (! out.contains (t, true)) out.add (t);
+        out.sortNatural();
+        return out;
+    }
+
+    // rename (or with an empty name, remove) a tag on every preset
+    void renameTag (const juce::String& from, const juce::String& to)
+    {
+        auto lib = load();
+        const auto clean = cleanTag (to);
+        for (auto c : lib)   // a hand-picked colour goes with the new name, and is dropped with a deleted tag
+            if (c.hasType ("TAGCOLOUR") && c["tag"].toString().equalsIgnoreCase (from))
+            {
+                if (clean.isEmpty()) { lib.removeChild (c, nullptr); break; }
+                removeColour (lib, clean);
+                c.setProperty ("tag", clean, nullptr);
+                break;
+            }
+        for (int i = lib.getNumChildren(); --i >= 0;)
+        {
+            auto c = lib.getChild (i);
+            if (! c.hasType ("TAGS")) continue;
+            auto t = juce::StringArray::fromTokens (c["tags"].toString(), ",", "");
+            juce::StringArray next;
+            for (auto& x : t)
+            {
+                auto y = x.equalsIgnoreCase (from) ? clean : x;
+                if (y.isNotEmpty() && ! next.contains (y, true)) next.add (y);
+            }
+            if (next.isEmpty()) lib.removeChild (i, nullptr);
+            else c.setProperty ("tags", next.joinIntoString (","), nullptr);
+        }
+        save (lib);
+    }
+
+    juce::Array<juce::File> folders()
+    {
+        juce::Array<juce::File> out;
+        for (auto c : load()) if (c.hasType ("FOLDER")) out.add (juce::File (c["path"].toString()));
+        return out;
+    }
+
+    // Everything in the library, sorted by name. Folders are scanned each time.
+    // Preset names sort without numbers, punctuation and spaces at the start ("01. Kick", "_Kick" and "(808) Kick" all go under K).
+    static juce::String sortKey (const juce::String& name)
+    {
+        auto p = name.getCharPointer();
+        while (! p.isEmpty() && ! juce::CharacterFunctions::isLetter (*p)) ++p;
+        return p.isEmpty() ? name : juce::String (p);
+    }
+    static bool sortsBefore (const Entry& a, const Entry& b)
+    {
+        int c = sortKey (a.name()).compareNatural (sortKey (b.name()));
+        if (c == 0) c = a.name().compareNatural (b.name());
+        return c != 0 ? c < 0 : a.file.getFullPathName() < b.file.getFullPathName();
+    }
+
+    // A copy of the library, for scanning on another thread.
+    juce::ValueTree snapshot() { return load(); }
+
+    // A kit-or-instrument result worked out during a scan, to remember (by file and modification time).
+    struct KindUpdate { juce::String path, mt; int kind = unknown; };
+
+    // Every preset: listed files and the .sfz files in watched folders (all subfolders), with kinds and tags.
+    // Only touches its arguments, so it can run on a background thread; `cancel` stops it early.
+    static std::vector<Entry> scan (const juce::ValueTree& lib, std::vector<KindUpdate>& kindUpdates, const std::atomic<bool>* cancel = nullptr)
+    {
+        std::map<juce::String, std::pair<juce::String, int>> kinds;   // path -> (mtime, kind)
+        std::map<juce::String, juce::StringArray> tags;
+        for (auto c : lib)
+        {
+            if (c.hasType ("KIND")) kinds[c["path"].toString()] = { c["mt"].toString(), (int) c["kind"] };
+            else if (c.hasType ("TAGS")) tags[c["path"].toString()] = juce::StringArray::fromTokens (c["tags"].toString(), ",", "");
+        }
+        auto kindOf = [&] (const juce::File& f)
+        {
+            const auto path = f.getFullPathName();
+            const auto mt = juce::String (f.getLastModificationTime().toMilliseconds());
+            if (auto it = kinds.find (path); it != kinds.end() && it->second.first == mt) return it->second.second;
+            const int k = detectKind (f);
+            kinds[path] = { mt, k };
+            kindUpdates.push_back ({ path, mt, k });
+            return k;
+        };
+        auto stop = [cancel] { return cancel != nullptr && cancel->load(); };
+
+        std::map<juce::String, Entry> byPath;
+        for (auto c : lib)
+            if (c.hasType ("FILE"))
+            {
+                if (stop()) return {};
+                Entry e;
+                e.file = juce::File (c["path"].toString());
+                e.kind = c.getProperty ("kind", (int) unknown);
+                e.exists = e.file.existsAsFile();
+                if (e.kind == unknown && e.exists) e.kind = kindOf (e.file);
+                byPath[e.file.getFullPathName()] = e;
+            }
+
+        for (auto c : lib)
+        {
+            if (! c.hasType ("FOLDER")) continue;
+            juce::File dir (c["path"].toString());
+            if (! dir.isDirectory()) continue;
+            int seen = 0, files = 0;
+            // every subfolder, however deep; any capitalisation (.sfz, .SFZ, .sfz.txt)
+            for (const auto& it : juce::RangedDirectoryIterator (dir, true, "*", juce::File::findFiles | juce::File::ignoreHiddenFiles))
+            {
+                if ((++files & 255) == 0 && stop()) return {};
+                auto f = it.getFile();
+                const auto n = f.getFileName();
+                if (n.startsWith (".") || ! (n.endsWithIgnoreCase (".sfz") || n.endsWithIgnoreCase (".sfz.txt"))) continue;
+                if (++seen > 20000) break;
+                auto& e = byPath[f.getFullPathName()];
+                if (e.file == juce::File()) { e.file = f; e.inFolder = true; }
+                e.exists = true;
+                if (e.kind == unknown) e.kind = kindOf (f);
+            }
+        }
+
+        std::vector<Entry> out;
+        out.reserve (byPath.size());
+        for (auto& [p, e] : byPath)
+        {
+            if (auto it = tags.find (p); it != tags.end()) e.tags = it->second;
+            out.push_back (e);
+        }
+        std::sort (out.begin(), out.end(), sortsBefore);
+        return out;
+    }
+
+    // Remembers what a scan worked out (one save).
+    void storeKinds (const std::vector<KindUpdate>& updates)
+    {
+        if (updates.empty()) return;
+        auto lib = load();
+        std::map<juce::String, juce::ValueTree> nodes;
+        for (auto c : lib) if (c.hasType ("KIND")) nodes[c["path"].toString()] = c;
+        for (auto& u : updates)
+        {
+            auto it = nodes.find (u.path);
+            if (it != nodes.end()) { it->second.setProperty ("mt", u.mt, nullptr); it->second.setProperty ("kind", u.kind, nullptr); }
+            else
+            {
+                juce::ValueTree k ("KIND", { { "path", u.path }, { "mt", u.mt }, { "kind", u.kind } });
+                lib.appendChild (k, nullptr);
+                nodes[u.path] = k;
+            }
+        }
+        save (lib);
+    }
+
+    // The same, all at once on this thread.
+    std::vector<Entry> entries()
+    {
+        std::vector<KindUpdate> updates;
+        auto out = scan (load(), updates);
+        storeKinds (updates);
+        return out;
+    }
+
+    // Every preset's tags (one read), for updating a list after tagging without scanning folders again.
+    std::map<juce::String, juce::StringArray> tagsByPath()
+    {
+        std::map<juce::String, juce::StringArray> out;
+        for (auto c : load()) if (c.hasType ("TAGS")) out[c["path"].toString()] = juce::StringArray::fromTokens (c["tags"].toString(), ",", "");
+        return out;
+    }
+
+    // Is this .sfz a drum kit (one sample per key) or a keys instrument?
+    static int detectKind (const juce::File& f)
+    {
+        auto text = f.loadFileAsString();
+        if (text.contains ("(Drum mode)")) return drum;
+        if (text.contains ("(Keys mode)")) return keys;
+        auto parsed = Sfz::parseText (text, f.getParentDirectory());
+        if (parsed.regions.empty()) return unknown;
+        std::set<int> notes;
+        for (auto& r : parsed.regions)
+        {
+            const int lo = r.key ("lokey", 0), hi = r.key ("hikey", 127);
+            if (lo != hi || r.has ("loop_start") || r.str ("loop_mode").startsWith ("loop_")) return keys;
+            notes.insert (lo);
+        }
+        // one sample per key: a kit, unless it's a chromatic run of pitched notes (a sampled piano, say)
+        return notes.size() >= 24 && *notes.rbegin() - *notes.begin() + 1 == (int) notes.size() ? keys : drum;
+    }
+
+    // The extension a preset keeps when it's renamed (".sfz" or ".sfz.txt").
+    static juce::String extensionOf (const juce::File& f)
+    {
+        auto n = f.getFileName();
+        for (auto ext : { ".sfz.txt", ".sfz", ".txt" })
+            if (n.endsWithIgnoreCase (ext)) return n.getLastCharacters ((int) strlen (ext));
+        return f.getFileExtension();
+    }
+
+    // Renames a preset file on disk and moves its list entry, tags and cached kind to the new name.
+    // Returns an empty string on success, otherwise a reason it couldn't be done.
+    juce::String rename (const juce::File& from, const juce::String& newName, juce::File& renamedTo)
+    {
+        auto base = juce::File::createLegalFileName (newName.trim());
+        for (auto ext : { ".sfz.txt", ".sfz" })   // someone typing "Kit.sfz" means "Kit"
+            if (base.endsWithIgnoreCase (ext)) base = base.dropLastCharacters ((int) strlen (ext)).trim();
+        if (base.isEmpty() || base.startsWith (".")) return "That name can't be used.";
+        if (! from.existsAsFile()) return "The file isn't there any more.";
+        const auto to = from.getSiblingFile (base + extensionOf (from));
+        if (to.getFullPathName() == from.getFullPathName()) { renamedTo = from; return {}; }
+        const bool caseOnly = to.getFullPathName().equalsIgnoreCase (from.getFullPathName());
+        if (! caseOnly && to.exists()) return "There's already a file called \"" + to.getFileName() + "\" in that folder.";
+        if (caseOnly)   // macOS ignores case, so go through a temporary name
+        {
+            auto tmp = from.getNonexistentSibling (false).getSiblingFile (from.getFileName() + ".renaming");
+            if (! from.moveFileTo (tmp) || ! tmp.moveFileTo (to)) return "The file couldn't be renamed.";
+        }
+        else if (! from.moveFileTo (to)) return "The file couldn't be renamed (is it read-only?).";
+
+        relocate (from, to);
+        renamedTo = to;
+        return {};
+    }
+
+    // A preset was moved (or found somewhere else): its list entry, tags and cached kind follow it.
+    // If the new place is already listed, the two entries become one and their tags are combined.
+    void relocate (const juce::File& from, const juce::File& to) { relocateMany ({ { from, to } }); }
+
+    void relocateMany (const std::vector<std::pair<juce::File, juce::File>>& moves)
+    {
+        if (moves.empty()) return;
+        auto lib = load();
+        for (auto& [from, to] : moves) relocateIn (lib, from.getFullPathName(), to.getFullPathName());
+        save (lib);
+    }
+
+    // Presets in the list whose files are gone.
+    juce::Array<juce::File> missingFiles()
+    {
+        juce::Array<juce::File> out;
+        for (auto c : load())
+            if (c.hasType ("FILE") && ! juce::File (c["path"].toString()).existsAsFile()) out.add (juce::File (c["path"].toString()));
+        return out;
+    }
+
+    // Looks through a folder (and its subfolders) for missing presets, by file name, and relinks the ones it finds.
+    // With several files of the same name, the one in a folder with the same name as before wins.
+    // Returns the old -> new files.
+    std::vector<std::pair<juce::File, juce::File>> findMissingIn (const juce::File& dir)
+    {
+        auto found = findMatches (missingFiles(), dir);
+        relocateMany (found);
+        return found;
+    }
+
+    // The search part of findMissingIn, which only reads the disk (safe on a background thread).
+    static std::vector<std::pair<juce::File, juce::File>> findMatches (const juce::Array<juce::File>& missing, const juce::File& dir,
+                                                                       const std::atomic<bool>* cancel = nullptr)
+    {
+        std::vector<std::pair<juce::File, juce::File>> found;
+        if (missing.isEmpty() || ! dir.isDirectory()) return found;
+        std::multimap<juce::String, juce::File> byName;
+        int seen = 0;
+        for (const auto& e : juce::RangedDirectoryIterator (dir, true, "*", juce::File::findFiles | juce::File::ignoreHiddenFiles))
+        {
+            if (++seen > 100000 || ((seen & 255) == 0 && cancel != nullptr && cancel->load())) break;
+            const auto f = e.getFile();
+            const auto n = f.getFileName().toLowerCase();
+            if (n.endsWith (".sfz") || n.endsWith (".sfz.txt")) byName.emplace (n, f);
+        }
+        for (auto& m : missing)
+        {
+            auto range = byName.equal_range (m.getFileName().toLowerCase());
+            juce::File best;
+            for (auto it = range.first; it != range.second; ++it)
+                if (best == juce::File() || it->second.getParentDirectory().getFileName().equalsIgnoreCase (m.getParentDirectory().getFileName())) best = it->second;
+            if (best != juce::File()) found.push_back ({ m, best });
+        }
+        return found;
+    }
+
+private:
+    static void relocateIn (juce::ValueTree& lib, const juce::String& a, const juce::String& b)
+    {
+        if (a == b) return;
+        auto tags = tagsIn (lib, b);
+        tags.addArray (tagsIn (lib, a));
+        tags.removeDuplicates (true);
+        bool hasFile = false;
+        for (auto c : lib) if (c.hasType ("FILE") && c["path"].toString() == b) hasFile = true;
+        for (int i = lib.getNumChildren(); --i >= 0;)
+        {
+            auto c = lib.getChild (i);
+            const auto p = c["path"].toString();
+            if (c.hasType ("TAGS") && (p == a || p == b)) lib.removeChild (i, nullptr);
+            else if (c.hasType ("KIND") && p == a) lib.removeChild (i, nullptr);
+            else if (c.hasType ("FILE") && p == a) { if (hasFile) lib.removeChild (i, nullptr); else c.setProperty ("path", b, nullptr); }
+        }
+        if (! tags.isEmpty()) lib.appendChild (juce::ValueTree ("TAGS", { { "path", b }, { "tags", tags.joinIntoString (",") } }), nullptr);
+    }
+
+    static juce::Colour colourIn (const juce::ValueTree& lib, const juce::String& tag)
+    {
+        for (auto c : lib)
+            if (c.hasType ("TAGCOLOUR") && c["tag"].toString().equalsIgnoreCase (tag))
+                return juce::Colour::fromString (c["colour"].toString());
+        return autoColour (tag);
+    }
+
+    static void removeColour (juce::ValueTree& lib, const juce::String& tag)
+    {
+        for (int i = lib.getNumChildren(); --i >= 0;)
+            if (lib.getChild (i).hasType ("TAGCOLOUR") && lib.getChild (i)["tag"].toString().equalsIgnoreCase (tag)) lib.removeChild (i, nullptr);
+    }
+
+    static juce::StringArray tagsIn (const juce::ValueTree& lib, const juce::String& path)
+    {
+        for (auto c : lib)
+            if (c.hasType ("TAGS") && c["path"].toString() == path)
+                return juce::StringArray::fromTokens (c["tags"].toString(), ",", "");
+        return {};
+    }
+
+    juce::ValueTree load()
+    {
+        props->reload();
+        if (auto xml = props->getXmlValue ("library")) return juce::ValueTree::fromXml (*xml);
+        return juce::ValueTree ("LIBRARY");
+    }
+
+    void save (const juce::ValueTree& lib)
+    {
+        if (auto xml = lib.createXml()) props->setValue ("library", xml.get());
+        props->saveIfNeeded();
+    }
+
+    std::unique_ptr<juce::PropertiesFile> props;
+};
