@@ -27,7 +27,7 @@ jobs:
       - name: Configure
         run: cmake -B build -DCMAKE_BUILD_TYPE=Release -DEDP_VERSION="${VERSION%%-*}" -DEDP_INSTALL_AFTER_BUILD=OFF
 
-      - name: Build VST3 and AU (universal: Apple Silicon + Intel)
+      - name: "Build VST3 and AU (universal: Apple Silicon + Intel)"
         run: cmake --build build --config Release --target EdpSampler_VST3 EdpSampler_AU -j4
 
       - name: Sign (ad hoc) and zip
