@@ -5,7 +5,7 @@ set(CMAKE_OSX_DEPLOYMENT_TARGET "11.0" CACHE STRING "Minimum macOS version")
 set(CMAKE_OSX_ARCHITECTURES "arm64;x86_64" CACHE STRING "macOS architectures")
 
 # The version: releases set it from their tag (v1.2.3 -> 1.2.3); the update checker compares against it.
-set(EDP_VERSION "1.0.0" CACHE STRING "EDP Sampler version")
+set(EDP_VERSION "1.1.0" CACHE STRING "EDP Sampler version")
 project(EdpSampler VERSION ${EDP_VERSION})
 
 # Copy the built plugins into /Library/Audio/Plug-Ins (on for your Mac, off on GitHub's build machines).
