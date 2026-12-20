@@ -47,11 +47,15 @@ function(edp_add_plugin target name code kind categories)
         VST3_CATEGORIES             ${categories}
         FORMATS                     AU VST3 Standalone)
 
+    file(GLOB EDP_HEADERS CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/Source/*.h)   # listed so they show up in Xcode and IDEs
     target_sources(${target} PRIVATE
         Source/PluginProcessor.cpp
         Source/PluginEditor.cpp
         Source/NativeText.cpp
-        Source/ReaperGlue.cpp)
+        Source/ReaperGlue.cpp
+        ${EDP_HEADERS})
+    source_group(TREE ${CMAKE_SOURCE_DIR}/Source PREFIX Source FILES ${EDP_HEADERS}
+        Source/PluginProcessor.cpp Source/PluginEditor.cpp Source/NativeText.cpp Source/ReaperGlue.cpp)
     if(APPLE)
         target_sources(${target} PRIVATE Source/NativeText.mm)   # native text fields (typing spaces in REAPER)
     endif()
