@@ -187,6 +187,37 @@ struct Field : public juce::Component
     void resized() override { auto r = getLocalBounds(); label.setBounds (r.removeFromTop (16)); ed.setBounds (r.removeFromTop (26)); }
 };
 
+// A value as a bar you drag, with the number inside it and a label above, like a Field
+// (Keys page: Loop start, Loop end, Crossfade, Low/High vel, Tune, Volume, Pan)
+struct BarSlider : public juce::Component
+{
+    juce::Label label;
+    juce::Slider slider { juce::Slider::LinearBarVertical, juce::Slider::TextBoxBelow };
+    std::function<void (double, bool firstOfDrag)> onChange;   // firstOfDrag: one undo step per drag
+    bool dragging = false, changedThisDrag = false;
+
+    BarSlider (const juce::String& text)
+    {
+        label.setText (text, juce::dontSendNotification);
+        label.setFont (Theme::font (12));
+        label.setColour (juce::Label::textColourId, Theme::dim);
+        slider.setColour (juce::Slider::trackColourId, Theme::accent);
+        slider.setVelocityBasedMode (true);                          // fine dragging
+        slider.setVelocityModeParameters (0.75, 1, 0.0, false);
+        slider.onDragStart = [this] { dragging = true; changedThisDrag = false; };
+        slider.onDragEnd = [this] { dragging = false; };
+        slider.onValueChange = [this]
+        {
+            const bool first = ! (dragging && changedThisDrag);
+            changedThisDrag = true;
+            if (onChange) onChange (slider.getValue(), first);
+        };
+        addAndMakeVisible (label); addAndMakeVisible (slider);
+    }
+    void set (double v) { slider.setValue (v, juce::dontSendNotification); }
+    void resized() override { auto r = getLocalBounds(); label.setBounds (r.removeFromTop (16)); slider.setBounds (r); }
+};
+
 inline void drawSection (juce::Graphics& g, juce::Rectangle<int> r, const juce::String& title)
 {
     g.setColour (Theme::panel);
