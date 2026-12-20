@@ -313,7 +313,7 @@ public:
 
         zoneTitle.setFont (Theme::font (15, true));
         addAndMakeVisible (zoneTitle);
-        for (auto* f : { &fRoot, &fLo, &fHi, &fLoVel, &fHiVel, &fTune, &fVol, &fPan, &fXin, &fXout, &fLs, &fLe, &fOfs, &fEnd, &fXf, &fSel })
+        for (auto* f : { &fRoot, &fLo, &fHi, &fLoVel, &fHiVel, &fTune, &fVol, &fPan, &fXin, &fXout, &fLe, &fOfs, &fEnd, &fXf, &fSel })
             addAndMakeVisible (f);
         loopBox.addItemList ({ "No loop", "Continuous", "Sustain", "One-shot" }, 1);
         loopBox.setTooltip ("Continuous: loops for as long as the note plays. Sustain: loops while held, then plays to the end.");
@@ -344,7 +344,16 @@ public:
         num (fTune, [] (Zone& z, double v) { z.tune = (float) juce::jlimit (-100.0, 100.0, v); });
         num (fVol, [] (Zone& z, double v) { z.volume = (float) juce::jlimit (-60.0, 12.0, v); });
         num (fPan, [] (Zone& z, double v) { z.pan = (float) juce::jlimit (-100.0, 100.0, v); });
-        num (fLs, [] (Zone& z, double v) { z.loopStart = juce::jmax (0, (int) v); });
+//        num (fLs, [] (Zone& z, double v) { z.loopStart = juce::jmax (0, (int) v); });
+        lsLabel.setText("Loop start", juce::dontSendNotification);
+        lsLabel.setFont(Theme::font (12));
+        lsLabel.setColour(juce::Label::textColourId, Theme::dim);
+        lsSlider.setColour(juce::Slider::trackColourId, Theme::accent);
+        lsSlider.onValueChange = [this] {edit ([this] (Zone& z) {z.loopStart = (int) lsSlider.getValue();});};
+        lsSlider.setVelocityBasedMode (true);
+        lsSlider.setVelocityModeParameters (0.75, 1, 0.0, false);
+        addAndMakeVisible(lsSlider);
+        addAndMakeVisible(lsLabel);
         num (fLe, [] (Zone& z, double v) { z.loopEnd = juce::jmax (z.loopStart + 1, (int) v); });
         num (fOfs, [] (Zone& z, double v) { z.offset = juce::jmax (0, (int) v); });
         num (fEnd, [] (Zone& z, double v) { z.end = v <= 0 ? -1 : juce::jmax (z.offset + 1, (int) v); });
@@ -464,7 +473,7 @@ public:
     void refreshInspector()
     {
         auto z = current();
-        for (auto* c : std::initializer_list<juce::Component*> { &fRoot, &fLo, &fHi, &fLoVel, &fHiVel, &fTune, &fVol, &fPan, &fXin, &fXout, &fLs, &fLe, &fOfs, &fEnd, &fXf, &fSel, &loopBox, &dupB, &delB })
+        for (auto* c : std::initializer_list<juce::Component*> { &fRoot, &fLo, &fHi, &fLoVel, &fHiVel, &fTune, &fVol, &fPan, &fXin, &fXout, &lsSlider, &fLe, &fOfs, &fEnd, &fXf, &fSel, &loopBox, &dupB, &delB })
             c->setEnabled (z.has_value());
         if (! z)
         {
@@ -479,7 +488,9 @@ public:
         fTune.set (Sfz::num (z->tune)); fVol.set (Sfz::num (z->volume)); fPan.set (Sfz::num (z->pan));
         fXin.set (z->xinHi > z->xinLo ? juce::String (z->xinLo) + "-" + juce::String (z->xinHi) : juce::String());
         fXout.set (z->xoutHi > z->xoutLo ? juce::String (z->xoutLo) + "-" + juce::String (z->xoutHi) : juce::String());
-        fLs.set (juce::String (z->loopStart)); fLe.set (juce::String (z->loopEnd < 0 && z->sample ? z->sample->length() - 1 : z->loopEnd));
+//        fLs.set (juce::String (z->loopStart)); fLe.set (juce::String (z->loopEnd < 0 && z->sample ? z->sample->length() - 1 : z->loopEnd));
+        lsSlider.setRange(0,z->sample ? juce::jmax(1, z->sample->length() -1):1, 1);
+        lsSlider.setValue(z->loopStart, juce::dontSendNotification);
         fOfs.set (juce::String (z->offset));
         fEnd.set (juce::String (z->end < 0 && z->sample ? z->sample->length() - 1 : z->end));
         fXf.set (juce::String (z->xfade, 1));
@@ -528,13 +539,13 @@ public:
         chainAxis.setBounds (bar.removeFromLeft (70));
         velAxis.setVisible (shown); chainAxis.setVisible (shown);
         hint.setBounds (bar);
-
+        
         zoneSec = a.removeFromLeft (540);
         a.removeFromLeft (12);
         instSec = a.removeFromTop (124);
         a.removeFromTop (10);
         envSec = a.removeFromTop (124);
-
+        
         auto z = zoneSec.reduced (10, 6).withTrimmedTop (18);
         {
             auto t = z.removeFromTop (22);
@@ -550,20 +561,27 @@ public:
             for (auto* c : cs) c->setBounds (r.removeFromLeft (w).reduced (3, 0));
             z.removeFromTop (6);
         };
+        wave.setBounds (z.removeFromTop (96).reduced (3, 0));
         row ({ &fRoot, &fLo, &fHi, &fLoVel, &fHiVel });
         row ({ &fTune, &fVol, &fPan, &fXin, &fXout, &fSel });
-        wave.setBounds (z.removeFromTop (96).reduced (3, 0));
+        
         z.removeFromTop (6);
         {
             // the same playback settings as a drum pad: Start, End, Loop, Loop start, Loop end, Crossfade
             auto r = z.removeFromTop (44);
             const int w = r.getWidth() / 6;
-            for (auto* f : { &fOfs, &fEnd }) f->setBounds (r.removeFromLeft (w).reduced (3, 0));
+            //            for (auto* f : { &fOfs, &fEnd }) f->setBounds (r.removeFromLeft (w).reduced (3, 0));
+            //            auto c = r.removeFromLeft (w).reduced (3, 0);
+            //            loopLabel.setBounds (c.removeFromTop (16)); loopBox.setBounds (c.removeFromTop (26));
+            //            for (auto* f : { &fLs, &fLe, &fXf }) f->setBounds (r.removeFromLeft (w).reduced (3, 0));
+            //        }
+                        {
             auto c = r.removeFromLeft (w).reduced (3, 0);
-            loopLabel.setBounds (c.removeFromTop (16)); loopBox.setBounds (c.removeFromTop (26));
-            for (auto* f : { &fLs, &fLe, &fXf }) f->setBounds (r.removeFromLeft (w).reduced (3, 0));
+            lsLabel.setBounds (c.removeFromTop (16));
+            lsSlider.setBounds (c);
         }
-
+        for (auto* f : { &fLe, &fXf }) f->setBounds (r.removeFromLeft (w).reduced (3, 0));
+    }
         auto ir = instSec.reduced (10, 6).withTrimmedTop (20);
         for (auto* k : { &volume, &transpose, &detune, &vel, &bend, &selector }) k->setBounds (ir.removeFromLeft (76));
         {
@@ -642,7 +660,9 @@ public:
 private:
     Field fRoot { "Root" }, fLo { "Low key" }, fHi { "High key" }, fLoVel { "Low vel" }, fHiVel { "High vel" },
           fTune { "Tune (ct)" }, fVol { "Volume (dB)" }, fPan { "Pan" }, fXin { "Fade in vel" }, fXout { "Fade out vel" },
-          fLs { "Loop start" }, fLe { "Loop end" }, fOfs { "Start" }, fEnd { "End" }, fXf { "Crossfade ms" }, fSel { "Chain" };
+          fLe { "Loop end" }, fOfs { "Start" }, fEnd { "End" }, fXf { "Crossfade ms" }, fSel { "Chain" };
+    juce::Slider lsSlider {juce::Slider::LinearBarVertical, juce::Slider::TextBoxBelow };
+    juce::Label lsLabel;
     juce::ComboBox loopBox;
     WaveformView wave;
     Knob volume { "Volume" }, transpose { "Transpose", true }, detune { "Detune", true }, vel { "Vel > Vol" }, bend { "Bend Range" },
