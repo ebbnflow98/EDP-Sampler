@@ -187,6 +187,22 @@ struct Field : public juce::Component
     void resized() override { auto r = getLocalBounds(); label.setBounds (r.removeFromTop (16)); ed.setBounds (r.removeFromTop (26)); }
 };
 
+// An on/off switch with a label above it, the same height as a Field
+struct ToggleField : public juce::Component
+{
+    juce::Label label;
+    juce::ToggleButton button;
+
+    ToggleField (const juce::String& text)
+    {
+        label.setText (text, juce::dontSendNotification);
+        label.setFont (Theme::font (12));
+        label.setColour (juce::Label::textColourId, Theme::dim);
+        addAndMakeVisible (label); addAndMakeVisible (button);
+    }
+    void resized() override { auto r = getLocalBounds(); label.setBounds (r.removeFromTop (16)); button.setBounds (r.removeFromTop (26)); }
+};
+
 // A slider dragged at a steady rate, however fast the mouse moves: dragging up or right raises it,
 // pixelsForFullRange pixels cover the whole range (hold Shift for 10x finer). The pointer is hidden while
 // dragging and put back where it was clicked.

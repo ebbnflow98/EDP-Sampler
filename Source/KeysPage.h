@@ -317,8 +317,8 @@ public:
             addAndMakeVisible (f);
         for (auto* b : { &bLoVel, &bHiVel, &bTune, &bVol, &bPan, &bLs, &bLe, &bXf })
             addAndMakeVisible (b);
-        revB.setTooltip ("Play the zone backwards (from End to Start; loops don't apply)");
-        revB.onClick = [this] { edit ([this] (Zone& z) { z.reverse = revB.getToggleState(); }); };
+        revB.button.setTooltip ("Play the zone backwards (from End to Start; loops don't apply)");
+        revB.button.onClick = [this] { edit ([this] (Zone& z) { z.reverse = revB.button.getToggleState(); }); };
         addAndMakeVisible (revB);
         loopBox.addItemList ({ "No loop", "Continuous", "Sustain", "One-shot" }, 1);
         loopBox.setTooltip ("Continuous: loops for as long as the note plays. Sustain: loops while held, then plays to the end.");
@@ -505,7 +505,7 @@ public:
         fOfs.set (juce::String (z->offset));
         fEnd.set (juce::String (z->end < 0 && z->sample ? z->sample->length() - 1 : z->end));
         bXf.set (z->xfade);
-        revB.setToggleState (z->reverse, juce::dontSendNotification);
+        revB.button.setToggleState (z->reverse, juce::dontSendNotification);
         fSel.set (juce::String (z->selLo) + "-" + juce::String (z->selHi));
         loopBox.setSelectedId (z->loop == LoopMode::continuous ? 2 : z->loop == LoopMode::sustain ? 3 : z->loop == LoopMode::oneShot ? 4 : 1, juce::dontSendNotification);
         wave.setSample (z->sample);
@@ -574,7 +574,7 @@ public:
             z.removeFromTop (6);
         };
         wave.setBounds (z.removeFromTop (96).reduced (3, 0));
-        row ({ &fRoot, &fLo, &fHi, &bLoVel, &bHiVel });
+        row ({ &revB, &fRoot, &fLo, &fHi, &bLoVel, &bHiVel });
         row ({ &bTune, &bVol, &bPan, &fXin, &fXout, &fSel });
         
         z.removeFromTop (6);
@@ -592,7 +592,6 @@ public:
             bLs.setBounds (c);
         }
         for (auto* b : { &bLe, &bXf }) b->setBounds (r.removeFromLeft (w).reduced (3, 0));
-        revB.setBounds (r.removeFromLeft (w).reduced (3, 0).withTrimmedTop (16).removeFromTop (26));   // lines up with the boxes beside it
     }
         auto ir = instSec.reduced (10, 6).withTrimmedTop (20);
         for (auto* k : { &volume, &transpose, &detune, &vel, &bend, &selector }) k->setBounds (ir.removeFromLeft (76));
@@ -674,7 +673,7 @@ private:
           fOfs { "Start" }, fEnd { "End" }, fSel { "Chain" };
     BarSlider bLoVel { "Low vel" }, bHiVel { "High vel" }, bTune { "Tune (ct)" }, bVol { "Volume (dB)" }, bPan { "Pan" },
               bLs { "Loop start" }, bLe { "Loop end" }, bXf { "Crossfade ms" };
-    juce::ToggleButton revB { "Reverse" };
+    ToggleField revB { "Reverse" };
     juce::ComboBox loopBox;
     WaveformView wave;
     Knob volume { "Volume" }, transpose { "Transpose", true }, detune { "Detune", true }, vel { "Vel > Vol" }, bend { "Bend Range" },
