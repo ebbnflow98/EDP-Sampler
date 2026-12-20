@@ -20,7 +20,7 @@ SamplerEditor::SamplerEditor (SamplerProcessor& p)
     content.addChildComponent (drumPage);
     content.addChildComponent (keysPage);
     drumPage.onStatus = [this] (const String& s) { say (s); };
-    keysPage.onLayoutChange = [this] { setBaseSize (1160, proc.keysMapHidden ? 760 - KeysPage::mapHeight : 760); };
+    keysPage.onLayoutChange = [this] { setBaseSize (1160, proc.keysMapHidden ? keysHeight - KeysPage::mapHeight : keysHeight); };
     content.addChildComponent (presets);
     presets.onRenamed = [this] { refreshAll(); };
     presets.onClose = [this] { showPresets (false); };
@@ -122,7 +122,7 @@ SamplerEditor::SamplerEditor (SamplerProcessor& p)
 
     setWantsKeyboardFocus (true);
     setResizable (true, true);    // drag the corner: the whole plugin scales
-    setBaseSize (1160, 760);
+    setBaseSize (1160, keysHeight);
     showMode (proc.getMode());
     // updates: the version under the title, and a button when GitHub has a newer release
     versionBtn.setButtonText ("v" + Updater::currentVersion());
@@ -246,7 +246,7 @@ void SamplerEditor::showMode (SamplerProcessor::Mode m)
 {
     drumBtn.setToggleState (m == SamplerProcessor::drum, dontSendNotification);
     keysBtn.setToggleState (m == SamplerProcessor::keys, dontSendNotification);
-    setBaseSize (1160, m == SamplerProcessor::drum ? 640 : proc.keysMapHidden ? 760 - KeysPage::mapHeight : 760);
+    setBaseSize (1160, m == SamplerProcessor::drum ? 640 : proc.keysMapHidden ? keysHeight - KeysPage::mapHeight : keysHeight);
     drumPage.setVisible (m == SamplerProcessor::drum);
     keysPage.setVisible (m == SamplerProcessor::keys);
     if (m == SamplerProcessor::drum) drumPage.select (proc.selectedPad);

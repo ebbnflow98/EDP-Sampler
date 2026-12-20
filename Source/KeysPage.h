@@ -320,15 +320,41 @@ public:
         revB.button.setTooltip ("Play the zone backwards (from End to Start; loops don't apply)");
         revB.button.onClick = [this] { edit ([this] (Zone& z) { z.reverse = revB.button.getToggleState(); }); };
         addAndMakeVisible (revB);
-        for (auto* b : loopModes.buttons)
-            b->setTooltip ("Continuous: loops for as long as the note plays. Sustain: loops while held, then plays to the end. One-shot: plays to the end even after the key is let go.");
-        loopModes.onChange = [this] (int i) { edit ([i] (Zone& z)
+        // Loop modes, as in Ableton's Sampler: a sustain loop while the key is held, then what happens on release
+        auto tip = [] (RadioField& r, const juce::StringArray& tips) { for (int i = 0; i < r.buttons.size(); ++i) r.buttons[i]->setTooltip (tips[i]); };
+        tip (susModes, { "No sustain loop: plays from Start to End",
+                         "Loops between Loop start and Loop end while the key is held",
+                         "Plays to Loop end, then back to Loop start, and so on, while the key is held" });
+        tip (relModes, { "Keeps looping through the release",
+                         "On release, plays on from the loop to End",
+                         "On release, plays on to End, then loops between Release loop and End",
+                         "On release, plays on to End, then back and forth between Release loop and End" });
+        susModes.onChange = [this] (int i) { edit ([i] (Zone& z)
         {
-            z.loop = i == 1 ? LoopMode::continuous : i == 2 ? LoopMode::sustain : i == 3 ? LoopMode::oneShot : LoopMode::none;
-            if ((z.loop == LoopMode::continuous || z.loop == LoopMode::sustain) && z.sample != nullptr && (z.loopEnd < 0 || z.loopEnd <= z.loopStart))
+            if (i == 0) { if (z.loop != LoopMode::oneShot) z.loop = LoopMode::none; return; }
+            if (z.loop != LoopMode::continuous && z.loop != LoopMode::sustain) z.loop = LoopMode::continuous;
+            z.pingPong = i == 2;
+            if (z.sample != nullptr && (z.loopEnd < 0 || z.loopEnd <= z.loopStart))
             { z.loopStart = z.sample->length() / 2; z.loopEnd = z.sample->length() - 1; }
         }); };
-        addAndMakeVisible (loopModes);
+        relModes.onChange = [this] (int i) { edit ([i] (Zone& z)
+        {
+            if (z.loop != LoopMode::continuous && z.loop != LoopMode::sustain) return;   // needs a sustain loop
+            z.loop = i == 0 ? LoopMode::continuous : LoopMode::sustain;
+            if (i > 0) z.releaseLoop = i - 1;
+        }); };
+        oneShotF.button.setTooltip ("Plays to End even after the key is let go (no loops)");
+        oneShotF.button.onClick = [this] { edit ([this] (Zone& z)
+        {
+            z.loop = oneShotF.button.getToggleState() ? LoopMode::oneShot : LoopMode::none;
+        }); };
+        bRel.onChange = [this] (double v, bool first) { edit ([v] (Zone& z)
+        {
+            const int last = z.sample ? z.sample->length() - 1 : (int) v + 2;
+            z.releaseLoopStart = juce::jlimit (z.offset, juce::jmax (z.offset, (z.end < 0 ? last : z.end) - 2), (int) v);
+        }, first); };
+        for (juce::Component* c : { (juce::Component*) &susModes, (juce::Component*) &relModes, (juce::Component*) &oneShotF, (juce::Component*) &bRel })
+            addAndMakeVisible (c);
         fXin.ed.setTextToShowWhenEmpty ("e.g. 40-80", Theme::dim); fXout.ed.setTextToShowWhenEmpty ("e.g. 80-110", Theme::dim);
 
         auto note = [this] (Field& f, std::function<void (Zone&, int)> set)
@@ -413,6 +439,8 @@ public:
                 const double le = z->loopEnd < 0 ? len - 1 : z->loopEnd;
                 m.push_back ({ 1, z->loopStart / len, Theme::accent, true });
                 m.push_back ({ 2, (le + 1) / len, Theme::accent, false });
+                if (z->loop == LoopMode::sustain && z->releaseLoop > 0)
+                    m.push_back ({ 4, releaseLoopStartOf (*z) / len, juce::Colour (0xff7fd1ff), true });   // the release loop: from here to End
             }
             return m;
         };
@@ -429,7 +457,9 @@ public:
         {
             auto z = current();
             if (! z) return juce::String();
-            return juce::String (z->loop == LoopMode::continuous ? "Continuous loop" : "Sustain loop")
+            const juce::String rel = z->loop != LoopMode::sustain ? juce::String()
+                                   : z->releaseLoop == 0 ? ", to end on release" : z->releaseLoop == 1 ? ", release loop" : ", back & forth release loop";
+            return juce::String (z->pingPong ? "Back & forth loop" : "Loop") + rel
                    + (z->xfade > 0 ? "  |  " + juce::String (juce::roundToInt (z->xfade)) + " ms crossfade" : juce::String());
         };
         wave.loopFade = [this]
@@ -451,6 +481,7 @@ public:
             if (id == 3) c.end = f >= len - 1 ? -1 : juce::jmax (c.offset + 1, f - 1);
             if (id == 1) c.loopStart = juce::jmin (f, (c.loopEnd < 0 ? len - 1 : c.loopEnd) - 1);
             if (id == 2) c.loopEnd = juce::jmax (c.loopStart + 1, f - 1);
+            if (id == 4) c.releaseLoopStart = juce::jlimit (c.offset, juce::jmax (c.offset, (c.end < 0 ? len - 1 : c.end) - 2), f);
             proc.setZone (proc.selectedZone, c, false);
             refreshInspector();
         };
@@ -489,7 +520,7 @@ public:
     void refreshInspector()
     {
         auto z = current();
-        for (auto* c : std::initializer_list<juce::Component*> { &fRoot, &fLo, &fHi, &bLoVel, &bHiVel, &bTune, &bVol, &bPan, &fXin, &fXout, &bLs, &bLe, &bOfs, &bEnd, &bXf, &fSel, &loopModes, &revB, &dupB, &delB })
+        for (auto* c : std::initializer_list<juce::Component*> { &fRoot, &fLo, &fHi, &bLoVel, &bHiVel, &bTune, &bVol, &bPan, &fXin, &fXout, &bLs, &bLe, &bOfs, &bEnd, &bXf, &fSel, &susModes, &relModes, &oneShotF, &bRel, &revB, &dupB, &delB })
             c->setEnabled (z.has_value());
         if (! z)
         {
@@ -516,7 +547,17 @@ public:
         bXf.set (z->xfade);
         revB.button.setToggleState (z->reverse, juce::dontSendNotification);
         fSel.set (juce::String (z->selLo) + "-" + juce::String (z->selHi));
-        loopModes.select (z->loop == LoopMode::continuous ? 1 : z->loop == LoopMode::sustain ? 2 : z->loop == LoopMode::oneShot ? 3 : 0);
+        {
+            const bool sus = z->loop == LoopMode::continuous || z->loop == LoopMode::sustain;
+            susModes.select (sus ? (z->pingPong ? 2 : 1) : 0);
+            relModes.select (z->loop == LoopMode::sustain ? z->releaseLoop + 1 : 0);
+            relModes.setEnabled (sus);                                   // only with a sustain loop, like Ableton
+            oneShotF.button.setToggleState (z->loop == LoopMode::oneShot, juce::dontSendNotification);
+            const int last = z->sample ? juce::jmax (2, z->sample->length() - 1) : 2;
+            bRel.slider.setRange (0, last, 1);
+            bRel.set (releaseLoopStartOf (*z));
+            bRel.setEnabled (z->loop == LoopMode::sustain && z->releaseLoop > 0);
+        }
         wave.setSample (z->sample);
         wave.missingPath = z->missing() ? z->path : juce::String();
         wave.repaint();
@@ -589,7 +630,18 @@ public:
         z.removeFromTop (6);
         
         row ({ &bTune, &bOfs, &bEnd, &bLs, &bLe, &bXf });     // Start and End join the loop points
-        row ({ &loopModes });                                  // the loop mode: radio buttons across the section
+        {
+            // loop modes (as in Ableton's Sampler), in sixths of the row like the row above
+            auto r = z.removeFromTop (44);
+            const int w = r.getWidth() / 6;
+            susModes.setBounds (r.removeFromLeft (w * 3).reduced (3, 0));
+            oneShotF.setBounds (r.removeFromLeft (w).reduced (3, 0));
+            z.removeFromTop (6);
+            r = z.removeFromTop (44);
+            relModes.setBounds (r.removeFromLeft (w * 4).reduced (3, 0));
+            bRel.setBounds (r.removeFromLeft (w).reduced (3, 0));
+            z.removeFromTop (6);
+        }
 //        {
 //            // the same playback settings as a drum pad: Start, End, Loop, Loop start, Loop end, Crossfade
 //            auto r = z.removeFromTop (44);
@@ -689,7 +741,18 @@ private:
     BarSlider bOfs { "Start" }, bEnd { "End" }, bLoVel { "Low vel" }, bHiVel { "High vel" }, bTune { "Tune (ct)" }, bVol { "Volume (dB)" }, bPan { "Pan" },
               bLs { "Loop start" }, bLe { "Loop end" }, bXf { "Crossfade ms" };
     ToggleField revB { "Reverse" };
-    RadioField loopModes { "Loop", { "No loop", "Continuous", "Sustain", "One-shot" } };
+    RadioField susModes { "Sustain mode", { "Off", "Loop", "Back & forth" } };
+    RadioField relModes { "Release mode", { "Off", "To end", "Loop", "Back & forth" } };
+    ToggleField oneShotF { "One-shot" };
+    BarSlider bRel { "Release loop" };
+    // where the release loop starts: as set, or halfway between Loop end and End
+    static int releaseLoopStartOf (const Zone& z)
+    {
+        if (z.releaseLoopStart >= 0) return z.releaseLoopStart;
+        const int last = z.sample ? z.sample->length() - 1 : 0;
+        const int e = z.end < 0 ? last : z.end, le = z.loopEnd < 0 ? e : z.loopEnd;
+        return (le + e) / 2;
+    }
     WaveformView wave;
     Knob volume { "Volume" }, transpose { "Transpose", true }, detune { "Detune", true }, vel { "Vel > Vol" }, bend { "Bend Range" },
          attack { "Attack" }, decay { "Decay" }, sustain { "Sustain" }, release { "Release" }, cutoff { "Frequency" }, reso { "Resonance" };

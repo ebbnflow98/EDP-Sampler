@@ -25,6 +25,9 @@ struct VoiceStart
     LoopMode loop = LoopMode::none;
     double loopStart = 0, loopEnd = 0;
     double loopXfade = 0;         // loop crossfade length in frames (0: none)
+    bool pingPong = false;        // the sustain loop goes back and forth
+    int relLoop = 0;              // after release (LoopMode::sustain): 0 to the end, 1 loop, 2 back and forth
+    double relLoopStart = 0;      // the release loop: from here to endFrame
     double semis = 0;             // static pitch offset (key distance from root, zone tune)
     float gainL = 1, gainR = 1;   // zone level, velocity, crossfades, zone pan
     int choke = 0;
@@ -52,6 +55,7 @@ public:
         // the crossfade needs audio before the loop start, and can't be longer than the loop
         st.loopXfade = juce::jlimit (0.0, juce::jmin (st.loopStart, st.loopEnd - st.loopStart), st.loopXfade);
         pos = st.reverse ? st.endFrame : st.startFrame;
+        dir = 1;
         baseInc = st.sample->sampleRate / sampleRate;
         env = 0; stage = 0; rel = false; held = false; choking = false; chokeGain = 1;
         f1L = f2L = f1R = f2R = 0;
@@ -126,15 +130,20 @@ public:
 
         for (int i = startSample; i < startSample + num; ++i)
         {
-            const bool looping = ! st.reverse && (st.loop == LoopMode::continuous || (st.loop == LoopMode::sustain && ! rel));
+            // the sustain loop while the key is held (or always, with release Off); then, after release,
+            // the release loop between relLoopStart and the end (like Ableton's Sampler)
+            const bool susLoop = ! st.reverse && (st.loop == LoopMode::continuous || (st.loop == LoopMode::sustain && ! rel));
+            const bool relLooping = ! st.reverse && ! susLoop && rel && st.loop == LoopMode::sustain && st.relLoop > 0;
+            const bool looping = susLoop || relLooping;
+            const bool wraps = susLoop && ! st.pingPong;      // forward loop: read across the loop seam
             const double remaining = st.reverse ? pos - st.startFrame : st.endFrame - pos;
             if (! looping && remaining <= 0) { kill(); return; }
 
             const int i0 = (int) pos;
             const float f = (float) (pos - i0);
-            float l = hermite (s0, len, i0, f, looping);
-            float r = s1 == s0 ? l : hermite (s1, len, i0, f, looping);
-            if (looping && st.loopXfade >= 1)
+            float l = hermite (s0, len, i0, f, wraps);
+            float r = s1 == s0 ? l : hermite (s1, len, i0, f, wraps);
+            if (wraps && st.loopXfade >= 1)
             {
                 // loop crossfade: the end of the loop fades into the audio just before the loop start,
                 // which is where the playhead continues after jumping back
@@ -179,14 +188,35 @@ public:
             if (R != nullptr) { L[i] += l * gL; R[i] += r * gR; }
             else L[i] += 0.5f * (l * gL + r * gR);
 
-            pos += st.reverse ? -inc : inc;
-            if (looping && pos >= st.loopEnd + 1) pos -= st.loopEnd - st.loopStart + 1;
+            pos += st.reverse ? -inc : inc * dir;
+            if (susLoop)
+            {
+                if (! st.pingPong) { if (pos >= st.loopEnd + 1) pos -= st.loopEnd - st.loopStart + 1; }
+                else bounce (st.loopStart, st.loopEnd);
+            }
+            else if (relLooping)
+            {
+                if (st.relLoop == 1) { if (pos >= st.endFrame) pos -= st.endFrame - st.relLoopStart; }
+                else bounce (st.relLoopStart, st.endFrame);
+            }
         }
     }
 
 private:
     // In Scrub mode the note lasts while it's held, even for one-shot pads.
-    void release() { if (st.loop != LoopMode::oneShot || live.scratch == 2) { rel = true; stage = 2; } }
+    void release()
+    {
+        if (st.loop != LoopMode::oneShot || live.scratch == 2) { rel = true; stage = 2; }
+        if (st.loop == LoopMode::sustain) dir = 1;      // released: on towards the end
+    }
+
+    // back and forth between a and b: turn round at either end
+    void bounce (double a, double b)
+    {
+        if (dir > 0 && pos >= b)      { pos = b - (pos - b); dir = -1; }
+        else if (dir < 0 && pos <= a) { pos = a + (a - pos); dir = 1; }
+        pos = juce::jlimit (a, b, pos);
+    }
 
     double frameAt (double p) const
     {
@@ -277,6 +307,7 @@ private:
     VoiceStart st;
     LiveParams live;
     double sampleRate = 44100, pos = 0, inc = 1, baseInc = 1;
+    double dir = 1;               // +1 forwards, -1 backwards (back-and-forth loops)
     float env = 0, attackStep = 1, decayCoef = 0, releaseCoef = 0, chokeGain = 1, chokeStep = 0;
     int stage = 0;
     bool isActive = false, rel = false, held = false, choking = false;

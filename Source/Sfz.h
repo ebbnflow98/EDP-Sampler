@@ -288,6 +288,12 @@ namespace Sfz
             z.loopStart = (int) r.num ("loop_start", 0); z.loopEnd = (int) r.num ("loop_end", -1);
             z.xfade = (float) juce::jlimit (0.0, 2000.0, r.num ("loop_crossfade", 0) * 1000);
             z.reverse = r.str ("direction") == "reverse";
+            z.pingPong = r.str ("loop_type") == "alternate";                      // SFZ v2 / ARIA: back and forth
+            {
+                const auto rl = r.str ("edp_release_loop");                         // ours: the release loop (Ableton-style)
+                z.releaseLoop = rl == "forward" ? 1 : rl == "alternate" ? 2 : 0;
+                z.releaseLoopStart = (int) r.num ("edp_release_loop_start", -1);
+            }
             // chains: a range on the CC that switches them (locc / hicc)
             for (auto& k : r.op.getAllKeys())
                 if (k.startsWithIgnoreCase ("locc") && k.length() > 4 && k.substring (4).containsOnly ("0123456789"))
@@ -696,6 +702,12 @@ namespace Sfz
                     o.add ("loop_start=" + juce::String (z.loopStart));
                     if (z.loopEnd >= 0) o.add ("loop_end=" + juce::String (z.loopEnd));
                     if (z.xfade > 0) o.add ("loop_crossfade=" + num (z.xfade / 1000));
+                    if (z.pingPong) o.add ("loop_type=alternate");
+                    if (z.loop == LoopMode::sustain && z.releaseLoop > 0)
+                    {
+                        o.add (juce::String ("edp_release_loop=") + (z.releaseLoop == 2 ? "alternate" : "forward"));
+                        if (z.releaseLoopStart >= 0) o.add ("edp_release_loop_start=" + juce::String (z.releaseLoopStart));
+                    }
                     break;
                 case LoopMode::oneShot: o.add ("loop_mode=one_shot"); break;
                 case LoopMode::none:    o.add ("loop_mode=no_loop"); break;

@@ -54,7 +54,10 @@ public:
 
 private:
     void layoutContent();
-    int baseW = 1160, baseH = 760;
+    int baseW = 1160, baseH = keysHeight;
+public:
+    static constexpr int keysHeight = 810;     // the Sampler window at 100% (with the zone map; 640 for the Drum Rack)
+private:
     float scale = 1.0f;
     bool settingSize = false;
     void timerCallback() override;
