@@ -203,12 +203,12 @@ struct ToggleField : public juce::Component
     void resized() override { auto r = getLocalBounds(); label.setBounds (r.removeFromTop (16)); button.setBounds (r.removeFromTop (26)); }
 };
 
-// A choice of a few options as radio buttons side by side, with a label above, the same height as a Field.
+// A choice of a few options as joined tab buttons (the one that's on is lit), with a label above, the same height as a Field.
 // selected() is the index of the one that's on; onChange runs when the user picks another.
 struct RadioField : public juce::Component
 {
     juce::Label label;
-    juce::OwnedArray<juce::ToggleButton> buttons;
+    juce::OwnedArray<juce::TextButton> buttons;
     std::function<void (int)> onChange;
 
     RadioField (const juce::String& text, const juce::StringArray& options)
@@ -221,8 +221,11 @@ struct RadioField : public juce::Component
         addAndMakeVisible (label);
         for (int i = 0; i < options.size(); ++i)
         {
-            auto* b = buttons.add (new juce::ToggleButton (options[i]));
+            auto* b = buttons.add (new juce::TextButton (options[i]));
+            b->setClickingTogglesState (true);
             b->setRadioGroupId (group, juce::dontSendNotification);
+            // joined into one strip: square inner edges
+            b->setConnectedEdges ((i > 0 ? juce::Button::ConnectedOnLeft : 0) | (i < options.size() - 1 ? juce::Button::ConnectedOnRight : 0));
             b->onClick = [this, i] { if (buttons[i]->getToggleState() && onChange) onChange (i); };
             addAndMakeVisible (b);
         }
