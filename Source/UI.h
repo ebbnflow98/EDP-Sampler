@@ -203,6 +203,45 @@ struct ToggleField : public juce::Component
     void resized() override { auto r = getLocalBounds(); label.setBounds (r.removeFromTop (16)); button.setBounds (r.removeFromTop (26)); }
 };
 
+// A choice of a few options as radio buttons side by side, with a label above, the same height as a Field.
+// selected() is the index of the one that's on; onChange runs when the user picks another.
+struct RadioField : public juce::Component
+{
+    juce::Label label;
+    juce::OwnedArray<juce::ToggleButton> buttons;
+    std::function<void (int)> onChange;
+
+    RadioField (const juce::String& text, const juce::StringArray& options)
+    {
+        static int nextGroup = 9000;           // each RadioField its own group
+        const int group = ++nextGroup;
+        label.setText (text, juce::dontSendNotification);
+        label.setFont (Theme::font (12));
+        label.setColour (juce::Label::textColourId, Theme::dim);
+        addAndMakeVisible (label);
+        for (int i = 0; i < options.size(); ++i)
+        {
+            auto* b = buttons.add (new juce::ToggleButton (options[i]));
+            b->setRadioGroupId (group, juce::dontSendNotification);
+            b->onClick = [this, i] { if (buttons[i]->getToggleState() && onChange) onChange (i); };
+            addAndMakeVisible (b);
+        }
+    }
+    void select (int index)
+    {
+        for (int i = 0; i < buttons.size(); ++i) buttons[i]->setToggleState (i == index, juce::dontSendNotification);
+    }
+    int selected() const { for (int i = 0; i < buttons.size(); ++i) if (buttons[i]->getToggleState()) return i; return -1; }
+    void resized() override
+    {
+        auto r = getLocalBounds();
+        label.setBounds (r.removeFromTop (16));
+        r = r.removeFromTop (26);
+        const int w = r.getWidth() / juce::jmax (1, buttons.size());
+        for (auto* b : buttons) b->setBounds (r.removeFromLeft (w));
+    }
+};
+
 // A slider dragged at a steady rate, however fast the mouse moves: dragging up or right raises it,
 // pixelsForFullRange pixels cover the whole range (hold Shift for 10x finer). The pointer is hidden while
 // dragging and put back where it was clicked.

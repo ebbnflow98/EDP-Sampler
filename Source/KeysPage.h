@@ -320,17 +320,15 @@ public:
         revB.button.setTooltip ("Play the zone backwards (from End to Start; loops don't apply)");
         revB.button.onClick = [this] { edit ([this] (Zone& z) { z.reverse = revB.button.getToggleState(); }); };
         addAndMakeVisible (revB);
-        loopBox.addItemList ({ "No loop", "Continuous", "Sustain", "One-shot" }, 1);
-        loopBox.setTooltip ("Continuous: loops for as long as the note plays. Sustain: loops while held, then plays to the end.");
-        loopBox.onChange = [this] { edit ([this] (Zone& z)
+        for (auto* b : loopModes.buttons)
+            b->setTooltip ("Continuous: loops for as long as the note plays. Sustain: loops while held, then plays to the end. One-shot: plays to the end even after the key is let go.");
+        loopModes.onChange = [this] (int i) { edit ([i] (Zone& z)
         {
-            const int id = loopBox.getSelectedId();
-            z.loop = id == 2 ? LoopMode::continuous : id == 3 ? LoopMode::sustain : id == 4 ? LoopMode::oneShot : LoopMode::none;
+            z.loop = i == 1 ? LoopMode::continuous : i == 2 ? LoopMode::sustain : i == 3 ? LoopMode::oneShot : LoopMode::none;
             if ((z.loop == LoopMode::continuous || z.loop == LoopMode::sustain) && z.sample != nullptr && (z.loopEnd < 0 || z.loopEnd <= z.loopStart))
             { z.loopStart = z.sample->length() / 2; z.loopEnd = z.sample->length() - 1; }
         }); };
-        loopLabel.setText ("Loop", juce::dontSendNotification); loopLabel.setFont (Theme::font (12)); loopLabel.setColour (juce::Label::textColourId, Theme::dim);
-        addAndMakeVisible (loopBox); addAndMakeVisible (loopLabel);
+        addAndMakeVisible (loopModes);
         fXin.ed.setTextToShowWhenEmpty ("e.g. 40-80", Theme::dim); fXout.ed.setTextToShowWhenEmpty ("e.g. 80-110", Theme::dim);
 
         auto note = [this] (Field& f, std::function<void (Zone&, int)> set)
@@ -491,7 +489,7 @@ public:
     void refreshInspector()
     {
         auto z = current();
-        for (auto* c : std::initializer_list<juce::Component*> { &fRoot, &fLo, &fHi, &bLoVel, &bHiVel, &bTune, &bVol, &bPan, &fXin, &fXout, &bLs, &bLe, &bOfs, &bEnd, &bXf, &fSel, &loopBox, &revB, &dupB, &delB })
+        for (auto* c : std::initializer_list<juce::Component*> { &fRoot, &fLo, &fHi, &bLoVel, &bHiVel, &bTune, &bVol, &bPan, &fXin, &fXout, &bLs, &bLe, &bOfs, &bEnd, &bXf, &fSel, &loopModes, &revB, &dupB, &delB })
             c->setEnabled (z.has_value());
         if (! z)
         {
@@ -518,7 +516,7 @@ public:
         bXf.set (z->xfade);
         revB.button.setToggleState (z->reverse, juce::dontSendNotification);
         fSel.set (juce::String (z->selLo) + "-" + juce::String (z->selHi));
-        loopBox.setSelectedId (z->loop == LoopMode::continuous ? 2 : z->loop == LoopMode::sustain ? 3 : z->loop == LoopMode::oneShot ? 4 : 1, juce::dontSendNotification);
+        loopModes.select (z->loop == LoopMode::continuous ? 1 : z->loop == LoopMode::sustain ? 2 : z->loop == LoopMode::oneShot ? 3 : 0);
         wave.setSample (z->sample);
         wave.missingPath = z->missing() ? z->path : juce::String();
         wave.repaint();
@@ -591,6 +589,7 @@ public:
         z.removeFromTop (6);
         
         row ({ &bTune, &bOfs, &bEnd, &bLs, &bLe, &bXf });     // Start and End join the loop points
+        row ({ &loopModes });                                  // the loop mode: radio buttons across the section
 //        {
 //            // the same playback settings as a drum pad: Start, End, Loop, Loop start, Loop end, Crossfade
 //            auto r = z.removeFromTop (44);
@@ -640,7 +639,7 @@ private:
     KeyView view;
     ZoneMap map;
     KeyboardView keyboard;
-    juce::Label hint, zoneTitle, loopLabel;
+    juce::Label hint, zoneTitle;
     juce::TextButton undoB { "Undo" }, redoB { "Redo" }, autoB { "Auto-map" }, dupB { "Duplicate" }, delB { "Delete" };
 public:
     juce::TextButton mapBtn { "Hide map" }, velAxis { "Velocity" }, chainAxis { "Chain" };
@@ -690,7 +689,7 @@ private:
     BarSlider bOfs { "Start" }, bEnd { "End" }, bLoVel { "Low vel" }, bHiVel { "High vel" }, bTune { "Tune (ct)" }, bVol { "Volume (dB)" }, bPan { "Pan" },
               bLs { "Loop start" }, bLe { "Loop end" }, bXf { "Crossfade ms" };
     ToggleField revB { "Reverse" };
-    juce::ComboBox loopBox;
+    RadioField loopModes { "Loop", { "No loop", "Continuous", "Sustain", "One-shot" } };
     WaveformView wave;
     Knob volume { "Volume" }, transpose { "Transpose", true }, detune { "Detune", true }, vel { "Vel > Vol" }, bend { "Bend Range" },
          attack { "Attack" }, decay { "Decay" }, sustain { "Sustain" }, release { "Release" }, cutoff { "Frequency" }, reso { "Resonance" };
