@@ -187,12 +187,57 @@ struct Field : public juce::Component
     void resized() override { auto r = getLocalBounds(); label.setBounds (r.removeFromTop (16)); ed.setBounds (r.removeFromTop (26)); }
 };
 
-// A value as a bar you drag, with the number inside it and a label above, like a Field
+// A slider dragged at a steady rate, however fast the mouse moves: dragging up or right raises it,
+// pixelsForFullRange pixels cover the whole range (hold Shift for 10x finer). The pointer is hidden while
+// dragging and put back where it was clicked.
+struct FineSlider : public juce::Slider
+{
+    using juce::Slider::Slider;
+    double pixelsForFullRange = 500.0;
+
+    void mouseDown (const juce::MouseEvent& e) override
+    {
+        if (! isEnabled() || e.mods.isPopupMenu()) { juce::Slider::mouseDown (e); return; }
+        downScreen = e.getMouseDownScreenPosition().toFloat();
+        lastScreen = downScreen;
+        position = valueToProportionOfLength (getValue());
+        dragging = true;
+        e.source.enableUnboundedMouseMovement (true, false);   // hide the pointer; it can move as far as it likes
+        startedDragging();
+        if (onDragStart) onDragStart();
+    }
+    void mouseDrag (const juce::MouseEvent& e) override
+    {
+        if (! dragging) return;
+        const auto now = e.getScreenPosition().toFloat();
+        const auto d = now - lastScreen;                       // since the last move, so Shift can change midway
+        lastScreen = now;
+        const double px = (double) (d.x - d.y);                // right or up: more
+        position = juce::jlimit (0.0, 1.0, position + px / (pixelsForFullRange * (e.mods.isShiftDown() ? 10.0 : 1.0)));
+        setValue (proportionOfLengthToValue (position), juce::sendNotificationSync);
+    }
+    void mouseUp (const juce::MouseEvent& e) override
+    {
+        if (! dragging) { juce::Slider::mouseUp (e); return; }
+        dragging = false;
+        e.source.enableUnboundedMouseMovement (false);
+        juce::MouseInputSource (e.source).setScreenPosition (downScreen);   // the pointer comes back to where you clicked
+        stoppedDragging();
+        if (onDragEnd) onDragEnd();
+    }
+
+private:
+    juce::Point<float> downScreen, lastScreen;
+    double position = 0;
+    bool dragging = false;
+};
+
+// A value you drag (FineSlider), with the number inside it and a label above, like a Field
 // (Keys page: Loop start, Loop end, Crossfade, Low/High vel, Tune, Volume, Pan)
 struct BarSlider : public juce::Component
 {
     juce::Label label;
-    juce::Slider slider { juce::Slider::LinearBarVertical, juce::Slider::TextBoxBelow };
+    FineSlider slider { juce::Slider::LinearBarVertical, juce::Slider::TextBoxBelow };
     std::function<void (double, bool firstOfDrag)> onChange;   // firstOfDrag: one undo step per drag
     bool dragging = false, changedThisDrag = false;
 
@@ -201,9 +246,8 @@ struct BarSlider : public juce::Component
         label.setText (text, juce::dontSendNotification);
         label.setFont (Theme::font (12));
         label.setColour (juce::Label::textColourId, Theme::dim);
-        slider.setColour (juce::Slider::trackColourId, Theme::accent);
-        slider.setVelocityBasedMode (true);                          // fine dragging
-        slider.setVelocityModeParameters (0.75, 1, 0.0, false);
+        slider.setColour (juce::Slider::trackColourId, juce::Colours::transparentBlack);   // no fill: just the number
+        slider.pixelsForFullRange = 500;                             // drag sensitivity (Shift: 10x finer)
         slider.onDragStart = [this] { dragging = true; changedThisDrag = false; };
         slider.onDragEnd = [this] { dragging = false; };
         slider.onValueChange = [this]
