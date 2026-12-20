@@ -574,25 +574,30 @@ public:
             z.removeFromTop (6);
         };
         wave.setBounds (z.removeFromTop (96).reduced (3, 0));
-        row ({ &revB, &fRoot, &fLo, &fHi, &bLoVel, &bHiVel });
-        row ({ &bTune, &bVol, &bPan, &fXin, &fXout, &fSel });
+        row ({ &fLo, &fHi, &bLoVel, &bHiVel });
+        row ({ &revB, &bVol, &bPan, &fXin, &fXout, &fSel });
         
         z.removeFromTop (6);
-        {
-            // the same playback settings as a drum pad: Start, End, Loop, Loop start, Loop end, Crossfade
-            auto r = z.removeFromTop (44);
-            const int w = r.getWidth() / 6;
-            //            for (auto* f : { &fOfs, &fEnd }) f->setBounds (r.removeFromLeft (w).reduced (3, 0));
-            //            auto c = r.removeFromLeft (w).reduced (3, 0);
-            //            loopLabel.setBounds (c.removeFromTop (16)); loopBox.setBounds (c.removeFromTop (26));
-            //            for (auto* f : { &fLs, &fLe, &fXf }) f->setBounds (r.removeFromLeft (w).reduced (3, 0));
-            //        }
-                        {
-            auto c = r.removeFromLeft (w).reduced (3, 0);
-            bLs.setBounds (c);
-        }
-        for (auto* b : { &bLe, &bXf }) b->setBounds (r.removeFromLeft (w).reduced (3, 0));
-    }
+        
+        row ({ &bTune, &bLs, &bLe, &bXf });
+//        {
+//            // the same playback settings as a drum pad: Start, End, Loop, Loop start, Loop end, Crossfade
+//            auto r = z.removeFromTop (44);
+//            const int w = r.getWidth() / 6;
+//            //            for (auto* f : { &fOfs, &fEnd }) f->setBounds (r.removeFromLeft (w).reduced (3, 0));
+//            //            auto c = r.removeFromLeft (w).reduced (3, 0);
+//            //            loopLabel.setBounds (c.removeFromTop (16)); loopBox.setBounds (c.removeFromTop (26));
+//            //            for (auto* f : { &fLs, &fLe, &fXf }) f->setBounds (r.removeFromLeft (w).reduced (3, 0));
+//            //        }
+//                        {
+//            auto c = r.removeFromLeft (w).reduced (3, 0);
+//            bLs.setBounds (c);
+//        }
+//        for (auto* b : { &bLe, &bXf }) b->setBounds (r.removeFromLeft (w).reduced (3, 0));
+//    }
+  
+        
+        
         auto ir = instSec.reduced (10, 6).withTrimmedTop (20);
         for (auto* k : { &volume, &transpose, &detune, &vel, &bend, &selector }) k->setBounds (ir.removeFromLeft (76));
         {
