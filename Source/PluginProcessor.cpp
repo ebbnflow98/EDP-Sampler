@@ -999,7 +999,8 @@ void SamplerProcessor::handleMidi (const MidiMessage& m, const Program& prog, co
             const int last = s.length() - 1;
             st.endFrame = (z.end < 0 || z.end > last) ? last : z.end;
             st.startFrame = jlimit (0.0, jmax (0.0, st.endFrame - 1), (double) z.offset);
-            st.loop = z.loop;
+            st.reverse = z.reverse;
+            st.loop = z.reverse ? (z.loop == LoopMode::oneShot ? LoopMode::oneShot : LoopMode::none) : z.loop;   // backwards: no loop, like the drum pads
             st.loopEnd = (z.loopEnd < 0 || z.loopEnd > st.endFrame) ? st.endFrame : z.loopEnd;
             st.loopStart = jlimit (0.0, jmax (0.0, st.loopEnd - 1), (double) z.loopStart);
             if ((st.loop == LoopMode::continuous || st.loop == LoopMode::sustain) && st.loopEnd - st.loopStart < 2) st.loop = LoopMode::none;

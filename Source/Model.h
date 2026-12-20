@@ -41,6 +41,7 @@ struct Zone
     LoopMode loop = LoopMode::none;
     int loopStart = 0, loopEnd = -1;
     float xfade = 0;              // loop crossfade, ms
+    bool reverse = false;         // plays backwards, from End to Start (loops don't apply)
     int selLo = 0, selHi = 127;   // plays when the instrument's Selector is in this range (like a chain)
     int xinLo = 0, xinHi = 0;     // velocity fade in (inactive when hi <= lo)
     int xoutLo = 127, xoutHi = 127;

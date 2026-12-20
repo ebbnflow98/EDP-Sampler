@@ -287,6 +287,7 @@ namespace Sfz
             z.loop = loopMode (r);
             z.loopStart = (int) r.num ("loop_start", 0); z.loopEnd = (int) r.num ("loop_end", -1);
             z.xfade = (float) juce::jlimit (0.0, 2000.0, r.num ("loop_crossfade", 0) * 1000);
+            z.reverse = r.str ("direction") == "reverse";
             // chains: a range on the CC that switches them (locc / hicc)
             for (auto& k : r.op.getAllKeys())
                 if (k.startsWithIgnoreCase ("locc") && k.length() > 4 && k.substring (4).containsOnly ("0123456789"))
@@ -699,6 +700,7 @@ namespace Sfz
                 case LoopMode::oneShot: o.add ("loop_mode=one_shot"); break;
                 case LoopMode::none:    o.add ("loop_mode=no_loop"); break;
             }
+            if (z.reverse) o.add ("direction=reverse");
             if (z.xinHi > z.xinLo) { o.add ("xfin_lovel=" + juce::String (z.xinLo)); o.add ("xfin_hivel=" + juce::String (z.xinHi)); }
             if (z.xoutHi > z.xoutLo) { o.add ("xfout_lovel=" + juce::String (z.xoutLo)); o.add ("xfout_hivel=" + juce::String (z.xoutHi)); }
             L.add (o.joinIntoString (" "));
