@@ -313,9 +313,9 @@ public:
 
         zoneTitle.setFont (Theme::font (15, true));
         addAndMakeVisible (zoneTitle);
-        for (auto* f : { &fRoot, &fLo, &fHi, &fXin, &fXout, &fOfs, &fEnd, &fSel })
+        for (auto* f : { &fRoot, &fLo, &fHi, &fXin, &fXout, &fSel })
             addAndMakeVisible (f);
-        for (auto* b : { &bLoVel, &bHiVel, &bTune, &bVol, &bPan, &bLs, &bLe, &bXf })
+        for (auto* b : { &bOfs, &bEnd, &bLoVel, &bHiVel, &bTune, &bVol, &bPan, &bLs, &bLe, &bXf })
             addAndMakeVisible (b);
         revB.button.setTooltip ("Play the zone backwards (from End to Start; loops don't apply)");
         revB.button.onClick = [this] { edit ([this] (Zone& z) { z.reverse = revB.button.getToggleState(); }); };
@@ -361,11 +361,21 @@ public:
         bar (bTune, [] (Zone& z, double v) { z.tune = (float) v; });
         bar (bVol, [] (Zone& z, double v) { z.volume = (float) v; });
         bar (bPan, [] (Zone& z, double v) { z.pan = (float) v; });
+        // Start and End: where in the sample it plays from and to (End at the last sample = to the end)
+        bar (bOfs, [] (Zone& z, double v)
+        {
+            const int last = z.sample ? z.sample->length() - 1 : (int) v + 1;
+            z.offset = juce::jlimit (0, juce::jmax (0, (z.end < 0 ? last : z.end) - 1), (int) v);
+        });
+        bar (bEnd, [] (Zone& z, double v)
+        {
+            const int last = z.sample ? z.sample->length() - 1 : (int) v;
+            const int e = juce::jlimit (z.offset + 1, juce::jmax (z.offset + 1, last), (int) v);
+            z.end = e >= last ? -1 : e;
+        });
         bar (bLs, [] (Zone& z, double v) { z.loopStart = juce::jmax (0, (int) v); });          // range: the sample, set in refreshInspector
         bar (bLe, [] (Zone& z, double v) { z.loopEnd = juce::jmax (z.loopStart + 1, (int) v); });
         bar (bXf, [] (Zone& z, double v) { z.xfade = (float) v; });
-        num (fOfs, [] (Zone& z, double v) { z.offset = juce::jmax (0, (int) v); });
-        num (fEnd, [] (Zone& z, double v) { z.end = v <= 0 ? -1 : juce::jmax (z.offset + 1, (int) v); });
         auto range = [this] (Field& f, bool in)
         {
             f.onCommit = [this, in] (const juce::String& s)
@@ -481,7 +491,7 @@ public:
     void refreshInspector()
     {
         auto z = current();
-        for (auto* c : std::initializer_list<juce::Component*> { &fRoot, &fLo, &fHi, &bLoVel, &bHiVel, &bTune, &bVol, &bPan, &fXin, &fXout, &bLs, &bLe, &fOfs, &fEnd, &bXf, &fSel, &loopBox, &revB, &dupB, &delB })
+        for (auto* c : std::initializer_list<juce::Component*> { &fRoot, &fLo, &fHi, &bLoVel, &bHiVel, &bTune, &bVol, &bPan, &fXin, &fXout, &bLs, &bLe, &bOfs, &bEnd, &bXf, &fSel, &loopBox, &revB, &dupB, &delB })
             c->setEnabled (z.has_value());
         if (! z)
         {
@@ -499,11 +509,12 @@ public:
 //        fLs.set (juce::String (z->loopStart)); fLe.set (juce::String (z->loopEnd < 0 && z->sample ? z->sample->length() - 1 : z->loopEnd));
         {
             const int last = z->sample ? juce::jmax (1, z->sample->length() - 1) : 1;      // loop points: anywhere in the sample
+            bOfs.slider.setRange (0, last, 1); bOfs.set (z->offset);
+            bEnd.slider.setRange (0, last, 1); bEnd.set (z->end < 0 ? last : z->end);
             bLs.slider.setRange (0, last, 1); bLs.set (z->loopStart);
             bLe.slider.setRange (0, last, 1); bLe.set (z->loopEnd < 0 ? last : z->loopEnd);
         }
-        fOfs.set (juce::String (z->offset));
-        fEnd.set (juce::String (z->end < 0 && z->sample ? z->sample->length() - 1 : z->end));
+
         bXf.set (z->xfade);
         revB.button.setToggleState (z->reverse, juce::dontSendNotification);
         fSel.set (juce::String (z->selLo) + "-" + juce::String (z->selHi));
@@ -579,7 +590,7 @@ public:
         
         z.removeFromTop (6);
         
-        row ({ &bTune, &bLs, &bLe, &bXf });
+        row ({ &bTune, &bOfs, &bEnd, &bLs, &bLe, &bXf });     // Start and End join the loop points
 //        {
 //            // the same playback settings as a drum pad: Start, End, Loop, Loop start, Loop end, Crossfade
 //            auto r = z.removeFromTop (44);
@@ -675,8 +686,8 @@ public:
     }
 private:
     Field fRoot { "Root" }, fLo { "Low key" }, fHi { "High key" }, fXin { "Fade in vel" }, fXout { "Fade out vel" },
-          fOfs { "Start" }, fEnd { "End" }, fSel { "Chain" };
-    BarSlider bLoVel { "Low vel" }, bHiVel { "High vel" }, bTune { "Tune (ct)" }, bVol { "Volume (dB)" }, bPan { "Pan" },
+          fSel { "Chain" };
+    BarSlider bOfs { "Start" }, bEnd { "End" }, bLoVel { "Low vel" }, bHiVel { "High vel" }, bTune { "Tune (ct)" }, bVol { "Volume (dB)" }, bPan { "Pan" },
               bLs { "Loop start" }, bLe { "Loop end" }, bXf { "Crossfade ms" };
     ToggleField revB { "Reverse" };
     juce::ComboBox loopBox;
