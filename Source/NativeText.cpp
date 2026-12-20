@@ -24,7 +24,7 @@ NativeTextBox::~NativeTextBox() = default;
 juce::String NativeTextBox::getText() const       { return impl->ed.getText(); }
 void NativeTextBox::setText (const juce::String& t) { impl->ed.setText (t, false); }
 void NativeTextBox::focus()                        { attemptFocus (0); }
-void NativeTextBox::attemptFocus (int)             { impl->ed.grabKeyboardFocus(); impl->ed.selectAll(); }
+void NativeTextBox::attemptFocus (int)             { if (impl->ed.isShowing()) impl->ed.grabKeyboardFocus(); impl->ed.selectAll(); }
 void NativeTextBox::resized()                      { impl->ed.setBounds (getLocalBounds()); }
 juce::TextEditor* NativeTextBox::fallbackEditor()  { return &impl->ed; }
 

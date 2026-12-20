@@ -132,8 +132,10 @@ struct Knob : public juce::Component
     void attach (juce::AudioProcessorValueTreeState& s, const juce::String& id)
     {
         att.reset();
+        auto* p = s.getParameter (id);
+        if (p == nullptr) return;       // not this plugin's parameter (the Keys page's in EDP Drum Rack): page isn't shown
         att = std::make_unique<juce::AudioProcessorValueTreeState::SliderAttachment> (s, id, slider);
-        if (auto* p = s.getParameter (id)) slider.setDoubleClickReturnValue (true, p->convertFrom0to1 (p->getDefaultValue()));
+        slider.setDoubleClickReturnValue (true, p->convertFrom0to1 (p->getDefaultValue()));
     }
     void resized() override { auto r = getLocalBounds(); label.setBounds (r.removeFromTop (16)); slider.setBounds (r); }
 };
@@ -156,7 +158,7 @@ struct Choice : public juce::Component
     void attach (juce::AudioProcessorValueTreeState& s, const juce::String& id)
     {
         att.reset();
-        att = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (s, id, box);
+        if (s.getParameter (id) != nullptr) att = std::make_unique<juce::AudioProcessorValueTreeState::ComboBoxAttachment> (s, id, box);
     }
     void resized() override { auto r = getLocalBounds(); label.setBounds (r.removeFromTop (16)); r.removeFromTop (6); box.setBounds (r.removeFromTop (24)); }
 };

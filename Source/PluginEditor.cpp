@@ -239,7 +239,7 @@ void SamplerEditor::showPresets (bool show)
     if (show) presets.refresh();
     presets.setVisible (show);
     presets.toFront (false);
-    if (show) presets.search.grabKeyboardFocus();
+    if (show && presets.search.isShowing()) presets.search.grabKeyboardFocus();
 }
 
 void SamplerEditor::showMode (SamplerProcessor::Mode m)
