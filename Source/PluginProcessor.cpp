@@ -1266,6 +1266,7 @@ void SamplerProcessor::getStateInformation (MemoryBlock& dest)
     s.setProperty ("drumView", drumView, nullptr);
     s.setProperty ("kselcc", keysSelectorCc.load(), nullptr);
     s.setProperty ("keysAxis", keysYAxis, nullptr);
+    s.setProperty ("keysSnap", keysSnap, nullptr);
     s.setProperty ("keysMapHidden", keysMapHidden, nullptr);
     s.setProperty ("uiScale", uiScale, nullptr);
     s.setProperty ("pads", numPads, nullptr);       // pads are MIDI notes (older projects: 16 pads from note 36)
@@ -1393,6 +1394,7 @@ void SamplerProcessor::setStateInformation (const void* data, int size)
     drumView = jlimit (0, numPads - 16, ((int) s.getProperty ("drumView", baseNote) / 4) * 4);
     keysSelectorCc = (int) s.getProperty ("kselcc", -1);
     keysYAxis = (int) s.getProperty ("keysAxis", 0);
+    keysSnap = (bool) s.getProperty ("keysSnap", false);
     keysMapHidden = (bool) s.getProperty ("keysMapHidden", false);
     uiScale = jlimit (0.6f, 2.0f, (float) s.getProperty ("uiScale", 1.0f));
     selectedZone = jmax (0, (int) s.getProperty ("selZone", 0));

@@ -144,6 +144,25 @@ struct Program : public juce::ReferenceCountedObject
 };
 
 //==============================================================================
+// Snap: the zero crossing nearest frame f (where the waveform, all channels together, crosses the centre line),
+// so Start, End and loop points don't click. Looks up to 'reach' frames either way; f itself if there's none.
+inline int zeroCrossingNear (const juce::AudioBuffer<float>& b, int f, int reach = 4096)
+{
+    const int n = b.getNumSamples();
+    if (n < 2) return f;
+    f = juce::jlimit (0, n - 1, f);
+    auto v = [&] (int i) { float s = 0; for (int c = 0; c < b.getNumChannels(); ++c) s += b.getSample (c, i); return s; };
+    for (int d = 0; d <= reach; ++d)
+        for (int i : { f - d, f + d - 1 })
+        {
+            if (i < 0 || i + 1 >= n) continue;
+            const float a = v (i), c = v (i + 1);
+            if ((a <= 0 && c > 0) || (a >= 0 && c < 0)) return std::abs (a) <= std::abs (c) ? i : i + 1;   // the one nearer zero
+        }
+    return f;
+}
+
+//==============================================================================
 namespace Notes
 {
     // Note names in Ableton's convention: C3 = MIDI 60.

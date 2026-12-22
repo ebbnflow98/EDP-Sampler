@@ -168,6 +168,7 @@ public:
     // Keys: the instrument's Selector (chains), the zone map's vertical axis (0 velocity, 1 chain), map folded away
     std::atomic<int> keysSelectorCc { -1 }, keysCcValue { -1 };
     int keysYAxis = 0;
+    bool keysSnap = false;          // Keys page: Start, End and loop points snap to zero crossings
     bool keysMapHidden = false;
     float uiScale = 1.0f;                // the plugin window's size (saved with the project)
     int keysSelector() const { const int c = keysCcValue.load(); return c >= 0 ? c : juce::roundToInt (kSelect->load()); }                     // the drum page's tab: 0 Sound, 1 Scratch / Output (while the plugin is open)

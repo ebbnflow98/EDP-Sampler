@@ -313,7 +313,7 @@ public:
 
         zoneTitle.setFont (Theme::font (15, true));
         addAndMakeVisible (zoneTitle);
-        for (auto* f : { &fRoot, &fLo, &fHi, &fXin, &fXout, &fSel })
+        for (auto* f : { &fLo, &fHi, &fXin, &fXout, &fSel })
             addAndMakeVisible (f);
         for (auto* b : { &bOfs, &bEnd, &bLoVel, &bHiVel, &bTune, &bVol, &bPan, &bLs, &bLe, &bXf })
             addAndMakeVisible (b);
@@ -348,10 +348,11 @@ public:
         {
             z.loop = oneShotF.button.getToggleState() ? LoopMode::oneShot : LoopMode::none;
         }); };
-        bRel.onChange = [this] (double v, bool first) { edit ([v] (Zone& z)
+        bRel.onChange = [this] (double v, bool first) { edit ([this, v] (Zone& z)
         {
-            const int last = z.sample ? z.sample->length() - 1 : (int) v + 2;
-            z.releaseLoopStart = juce::jlimit (z.offset, juce::jmax (z.offset, (z.end < 0 ? last : z.end) - 2), (int) v);
+            const int f = snap (z, (int) v);
+            const int last = z.sample ? z.sample->length() - 1 : f + 2;
+            z.releaseLoopStart = juce::jlimit (z.offset, juce::jmax (z.offset, (z.end < 0 ? last : z.end) - 2), f);
         }, first); };
         for (juce::Component* c : { (juce::Component*) &susModes, (juce::Component*) &relModes, (juce::Component*) &oneShotF, (juce::Component*) &bRel })
             addAndMakeVisible (c);
@@ -361,7 +362,6 @@ public:
         {
             f.onCommit = [this, set] (const juce::String& s) { const int n = Notes::parse (s); if (n >= 0) edit ([&] (Zone& z) { set (z, n); }); };
         };
-        note (fRoot, [] (Zone& z, int n) { z.root = n; });
         note (fLo, [] (Zone& z, int n) { z.lokey = juce::jmin (n, z.hikey); });
         note (fHi, [] (Zone& z, int n) { z.hikey = juce::jmax (n, z.lokey); });
         auto num = [this] (Field& f, std::function<void (Zone&, double)> set)
@@ -386,19 +386,30 @@ public:
         bar (bVol, [] (Zone& z, double v) { z.volume = (float) v; });
         bar (bPan, [] (Zone& z, double v) { z.pan = (float) v; });
         // Start and End: where in the sample it plays from and to (End at the last sample = to the end)
-        bar (bOfs, [] (Zone& z, double v)
+        bar (bOfs, [this] (Zone& z, double v)
         {
+            v = snap (z, (int) v);
             const int last = z.sample ? z.sample->length() - 1 : (int) v + 1;
             z.offset = juce::jlimit (0, juce::jmax (0, (z.end < 0 ? last : z.end) - 1), (int) v);
         });
-        bar (bEnd, [] (Zone& z, double v)
+        bar (bEnd, [this] (Zone& z, double v)
         {
+            v = snap (z, (int) v);
             const int last = z.sample ? z.sample->length() - 1 : (int) v;
             const int e = juce::jlimit (z.offset + 1, juce::jmax (z.offset + 1, last), (int) v);
             z.end = e >= last ? -1 : e;
         });
-        bar (bLs, [] (Zone& z, double v) { z.loopStart = juce::jmax (0, (int) v); });          // range: the sample, set in refreshInspector
-        bar (bLe, [] (Zone& z, double v) { z.loopEnd = juce::jmax (z.loopStart + 1, (int) v); });
+        bar (bLs, [this] (Zone& z, double v) { z.loopStart = juce::jmax (0, snap (z, (int) v)); });          // range: the sample, set in refreshInspector
+        bar (bLe, [this] (Zone& z, double v) { z.loopEnd = juce::jmax (z.loopStart + 1, snap (z, (int) v)); });
+        // Root: the note the sample plays at its own pitch, shown and typed as a note name
+        bRoot.slider.setRange (0, 127, 1);
+        bRoot.slider.textFromValueFunction = [] (double v) { return Notes::name ((int) v); };
+        bRoot.slider.valueFromTextFunction = [this] (const juce::String& t) { const int n = Notes::parse (t); return n >= 0 ? (double) n : bRoot.slider.getValue(); };
+        bar (bRoot, [] (Zone& z, double v) { z.root = juce::jlimit (0, 127, (int) v); });
+        addAndMakeVisible (bRoot);
+        snapF.button.setTooltip ("Snap Start, End and the loop points to zero crossings, so they don't click");
+        snapF.button.onClick = [this] { proc.keysSnap = snapF.button.getToggleState(); };
+        addAndMakeVisible (snapF);
         bar (bXf, [] (Zone& z, double v) { z.xfade = (float) v; });
         auto range = [this] (Field& f, bool in)
         {
@@ -476,7 +487,7 @@ public:
             if (! z || ! z->sample) return;
             auto c = *z;
             const int len = c.sample->length();
-            const int f = juce::jlimit (0, len - 1, (int) std::round (pos * len));
+            const int f = snap (c, juce::jlimit (0, len - 1, (int) std::round (pos * len)));
             if (id == 0) c.offset = juce::jmin (f, (c.end < 0 ? len - 1 : c.end) - 1);
             if (id == 3) c.end = f >= len - 1 ? -1 : juce::jmax (c.offset + 1, f - 1);
             if (id == 1) c.loopStart = juce::jmin (f, (c.loopEnd < 0 ? len - 1 : c.loopEnd) - 1);
@@ -520,7 +531,8 @@ public:
     void refreshInspector()
     {
         auto z = current();
-        for (auto* c : std::initializer_list<juce::Component*> { &fRoot, &fLo, &fHi, &bLoVel, &bHiVel, &bTune, &bVol, &bPan, &fXin, &fXout, &bLs, &bLe, &bOfs, &bEnd, &bXf, &fSel, &susModes, &relModes, &oneShotF, &bRel, &revB, &dupB, &delB })
+        snapF.button.setToggleState (proc.keysSnap, juce::dontSendNotification);   // for the whole plugin, not the zone
+        for (auto* c : std::initializer_list<juce::Component*> { &bRoot, &fLo, &fHi, &bLoVel, &bHiVel, &bTune, &bVol, &bPan, &fXin, &fXout, &bLs, &bLe, &bOfs, &bEnd, &bXf, &fSel, &susModes, &relModes, &oneShotF, &bRel, &revB, &dupB, &delB })
             c->setEnabled (z.has_value());
         if (! z)
         {
@@ -530,7 +542,7 @@ public:
         }
         zoneTitle.setText (juce::File (z->path).getFileName() + (z->missing() ? "  (missing)" : ""), juce::dontSendNotification);
         zoneTitle.setColour (juce::Label::textColourId, z->missing() ? Theme::missing : Theme::text);
-        fRoot.set (Notes::name (z->root)); fLo.set (Notes::name (z->lokey)); fHi.set (Notes::name (z->hikey));
+        bRoot.set (z->root); fLo.set (Notes::name (z->lokey)); fHi.set (Notes::name (z->hikey));
         bLoVel.set (z->lovel); bHiVel.set (z->hivel);
         bTune.set (z->tune); bVol.set (z->volume); bPan.set (z->pan);
         fXin.set (z->xinHi > z->xinLo ? juce::String (z->xinLo) + "-" + juce::String (z->xinHi) : juce::String());
@@ -639,7 +651,7 @@ public:
         z.removeFromTop (6);
         
         row ({ &bTune, &bPan, &bEnd, &relModes, &bRel, nullptr, &bXf });     // Start and End join the loop points
-        row ({ &oneShotF, nullptr, nullptr });     // loop modes, as in Ableton's Sampler: 3 + 1 + 2 empty = sixths
+        row ({ &bRoot, &snapF, &oneShotF, nullptr, nullptr, nullptr });     // loop modes, as in Ableton's Sampler: 3 + 1 + 2 empty = sixths
 //        row ({  });                  // 4 + 1 + 1 empty
 //        {
 //            // the same playback settings as a drum pad: Start, End, Loop, Loop start, Loop end, Crossfade
@@ -735,7 +747,9 @@ public:
         repaint();
     }
 private:
-    Field fRoot { "Root" }, fLo { "Low key" }, fHi { "High key" }, fXin { "Fade in vel" }, fXout { "Fade out vel" },
+    BarSlider bRoot { "Root" };
+    ToggleField snapF { "Snap" };
+    Field fLo { "Low key" }, fHi { "High key" }, fXin { "Fade in vel" }, fXout { "Fade out vel" },
           fSel { "Chain" };
     BarSlider bOfs { "Start" }, bEnd { "End" }, bLoVel { "Low vel" }, bHiVel { "High vel" }, bTune { "Tune (ct)" }, bVol { "Volume (dB)" }, bPan { "Pan" },
               bLs { "Loop start" }, bLe { "Loop end" }, bXf { "Crossfade ms" };
@@ -744,6 +758,14 @@ private:
     RadioField relModes { "Release mode", { "Off", "To end", "Loop", "Back & forth" } };
     ToggleField oneShotF { "One-shot" };
     BarSlider bRel { "Release loop" };
+    // with Snap on, a frame moved to the nearest zero crossing (not the very first or last frame: those stay put)
+    int snap (const Zone& z, int f) const
+    {
+        if (! proc.keysSnap || z.sample == nullptr) return f;
+        const int last = z.sample->length() - 1;
+        if (f <= 0 || f >= last) return f;
+        return zeroCrossingNear (z.sample->buffer, f);
+    }
     // where the release loop starts: as set, or halfway between Loop end and End
     static int releaseLoopStartOf (const Zone& z)
     {
