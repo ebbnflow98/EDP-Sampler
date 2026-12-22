@@ -210,6 +210,8 @@ struct RadioField : public juce::Component
     juce::Label label;
     juce::OwnedArray<juce::TextButton> buttons;
     std::function<void (int)> onChange;
+    int span = 0;       // how many columns it takes in a row of fields (0: one per button)
+    int columns() const { return span > 0 ? span : buttons.size(); }
 
     RadioField (const juce::String& text, const juce::StringArray& options)
     {

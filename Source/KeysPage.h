@@ -616,11 +616,20 @@ public:
             prevZone.setBounds (t.removeFromRight (28));
             zoneTitle.setBounds (t.withTrimmedLeft (60));
         }
+        // One row of fields, left to right. Each takes one column, except tab buttons (a RadioField),
+        // which take one per button; nullptr leaves a column empty.
         auto row = [&] (std::initializer_list<juce::Component*> cs)
         {
+            auto columnsOf = [] (juce::Component* c) { auto* rf = dynamic_cast<RadioField*> (c); return rf != nullptr ? rf->columns() : 1; };
+            int total = 0;
+            for (auto* c : cs) total += columnsOf (c);
             auto r = z.removeFromTop (44);
-            const int w = r.getWidth() / (int) cs.size();
-            for (auto* c : cs) c->setBounds (r.removeFromLeft (w).reduced (3, 0));
+            const int w = r.getWidth() / juce::jmax (1, total);
+            for (auto* c : cs)
+            {
+                auto cell = r.removeFromLeft (w * columnsOf (c)).reduced (3, 0);
+                if (c != nullptr) c->setBounds (cell);
+            }
             z.removeFromTop (6);
         };
         wave.setBounds (z.removeFromTop (96).reduced (3, 0));
@@ -630,18 +639,8 @@ public:
         z.removeFromTop (6);
         
         row ({ &bTune, &bOfs, &bEnd, &bLs, &bLe, &bXf });     // Start and End join the loop points
-        {
-            // loop modes (as in Ableton's Sampler), in sixths of the row like the row above
-            auto r = z.removeFromTop (44);
-            const int w = r.getWidth() / 6;
-            susModes.setBounds (r.removeFromLeft (w * 3).reduced (3, 0));
-            oneShotF.setBounds (r.removeFromLeft (w).reduced (3, 0));
-            z.removeFromTop (6);
-            r = z.removeFromTop (44);
-            relModes.setBounds (r.removeFromLeft (w * 4).reduced (3, 0));
-            bRel.setBounds (r.removeFromLeft (w).reduced (3, 0));
-            z.removeFromTop (6);
-        }
+        row ({ &susModes, &oneShotF, nullptr, nullptr });     // loop modes, as in Ableton's Sampler: 3 + 1 + 2 empty = sixths
+        row ({ &relModes, &bRel, nullptr });                  // 4 + 1 + 1 empty
 //        {
 //            // the same playback settings as a drum pad: Start, End, Loop, Loop start, Loop end, Crossfade
 //            auto r = z.removeFromTop (44);
