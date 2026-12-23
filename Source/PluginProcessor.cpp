@@ -1006,11 +1006,14 @@ void SamplerProcessor::handleMidi (const MidiMessage& m, const Program& prog, co
             if ((st.loop == LoopMode::continuous || st.loop == LoopMode::sustain) && st.loopEnd - st.loopStart < 2) st.loop = LoopMode::none;
             st.loopXfade = z.xfade * 0.001 * s.sampleRate;
             st.pingPong = z.pingPong;
+            st.loopTune = std::pow (2.0, z.loopDetune / 1200.0);
+            st.relTune = std::pow (2.0, z.releaseDetune / 1200.0);
             if (st.loop == LoopMode::sustain && z.releaseLoop > 0)
             {
                 const double rs = z.releaseLoopStart < 0 ? (st.loopEnd + st.endFrame) / 2 : (double) z.releaseLoopStart;
                 st.relLoopStart = jlimit (st.startFrame, jmax (st.startFrame, st.endFrame - 2), rs);
                 st.relLoop = st.endFrame - st.relLoopStart >= 2 ? z.releaseLoop : 0;
+                st.relXfade = z.releaseXfade * 0.001 * s.sampleRate;
             }
             st.semis = (note - z.root) * z.keytrack / 100.0 + z.tune / 100.0;
 

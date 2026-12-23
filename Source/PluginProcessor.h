@@ -165,6 +165,7 @@ public:
     std::atomic<int> version { 0 };                // bumps when samples / zones / mode change
     int selectedPad = baseNote, selectedZone = 0;
     int drumTab = 0;
+    int keysTab = 0;                // Keys page: 0 Zone, 1 Instrument, 2 Envelope
     // Keys: the instrument's Selector (chains), the zone map's vertical axis (0 velocity, 1 chain), map folded away
     std::atomic<int> keysSelectorCc { -1 }, keysCcValue { -1 };
     int keysYAxis = 0;

@@ -410,6 +410,29 @@ public:
         snapF.button.setTooltip ("Snap Start, End and the loop points to zero crossings, so they don't click");
         snapF.button.onClick = [this] { proc.keysSnap = snapF.button.getToggleState(); };
         addAndMakeVisible (snapF);
+        // Detune and crossfade for the loops, as in Ableton's Sampler
+        bLoopDet.slider.setRange (-50, 50, 1);
+        bRelDet.slider.setRange (-50, 50, 1);
+        bRelXf.slider.setRange (0, 2000, 0.1);
+        bRelXf.slider.setSkewFactorFromMidPoint (100);
+        bar (bLoopDet, [] (Zone& z, double v) { z.loopDetune = (float) v; });
+        bar (bRelDet, [] (Zone& z, double v) { z.releaseDetune = (float) v; });
+        bar (bRelXf, [] (Zone& z, double v) { z.releaseXfade = (float) v; });
+        bLoopDet.slider.setTooltip ("Retunes the sustain loop while it plays (cents), to match the rest of the sample");
+        bRelDet.slider.setTooltip ("Retunes the release loop while it plays (cents)");
+        bRelXf.slider.setTooltip ("Crossfade at the release loop's seam (ms), so it doesn't click");
+        for (auto* b : { &bLoopDet, &bRelXf, &bRelDet }) addAndMakeVisible (b);
+        // tabs
+        int ti = 0;
+        for (auto* t : { &tabZone, &tabInst, &tabEnv })
+        {
+            t->setClickingTogglesState (true);
+            t->setRadioGroupId (7301, juce::dontSendNotification);
+            t->setConnectedEdges ((t != &tabZone ? juce::Button::ConnectedOnLeft : 0) | (t != &tabEnv ? juce::Button::ConnectedOnRight : 0));
+            t->onClick = [this, ti] { showTab (ti); };
+            addAndMakeVisible (t);
+            ++ti;
+        }
         bar (bXf, [] (Zone& z, double v) { z.xfade = (float) v; });
         auto range = [this] (Field& f, bool in)
         {
@@ -523,6 +546,7 @@ public:
         view.fit (prog->zones);
         undoB.setEnabled (proc.canUndo()); redoB.setEnabled (proc.canRedo());
         setAxis (proc.keysYAxis);
+        showTab (proc.keysTab);
         if (selCc.getSelectedId() != proc.keysSelectorCc.load() + 2) selCc.setSelectedId (proc.keysSelectorCc.load() + 2, juce::dontSendNotification);
         refreshInspector();
         map.repaint(); keyboard.repaint();
@@ -532,7 +556,7 @@ public:
     {
         auto z = current();
         snapF.button.setToggleState (proc.keysSnap, juce::dontSendNotification);   // for the whole plugin, not the zone
-        for (auto* c : std::initializer_list<juce::Component*> { &bRoot, &fLo, &fHi, &bLoVel, &bHiVel, &bTune, &bVol, &bPan, &fXin, &fXout, &bLs, &bLe, &bOfs, &bEnd, &bXf, &fSel, &susModes, &relModes, &oneShotF, &bRel, &revB, &dupB, &delB })
+        for (auto* c : std::initializer_list<juce::Component*> { &bRoot, &fLo, &fHi, &bLoVel, &bHiVel, &bTune, &bVol, &bPan, &fXin, &fXout, &bLs, &bLe, &bOfs, &bEnd, &bXf, &fSel, &susModes, &relModes, &oneShotF, &bRel, &bLoopDet, &bRelXf, &bRelDet, &revB, &dupB, &delB })
             c->setEnabled (z.has_value());
         if (! z)
         {
@@ -569,6 +593,10 @@ public:
             bRel.slider.setRange (0, last, 1);
             bRel.set (releaseLoopStartOf (*z));
             bRel.setEnabled (z->loop == LoopMode::sustain && z->releaseLoop > 0);
+            bLoopDet.set (z->loopDetune); bRelXf.set (z->releaseXfade); bRelDet.set (z->releaseDetune);
+            bLoopDet.setEnabled (sus);                                              // the sustain loop's
+            bRelDet.setEnabled (z->loop == LoopMode::sustain && z->releaseLoop > 0); // the release loop's
+            bRelXf.setEnabled (z->loop == LoopMode::sustain && z->releaseLoop == 1); // forward only: back & forth has no seam
         }
         wave.setSample (z->sample);
         wave.missingPath = z->missing() ? z->path : juce::String();
@@ -586,9 +614,8 @@ public:
 
     void paint (juce::Graphics& g) override
     {
-        drawSection (g, zoneSec, "ZONE");
-        drawSection (g, instSec, "INSTRUMENT");
-        drawSection (g, envSec, "ENVELOPE & FILTER");
+        // one section, its tabs in the heading line
+        drawSection (g, zoneSec.isEmpty() ? (instSec.isEmpty() ? envSec : instSec) : zoneSec, {});
     }
 
     void resized() override
@@ -614,20 +641,26 @@ public:
         velAxis.setVisible (shown); chainAxis.setVisible (shown);
         hint.setBounds (bar);
         
-        zoneSec = a.removeFromLeft (540);
-        a.removeFromLeft (12);
-        instSec = a.removeFromTop (124);
-        a.removeFromTop (10);
-        envSec = a.removeFromTop (124);
-        
-        auto z = zoneSec.reduced (10, 6).withTrimmedTop (18);
+        // Zone | Instrument | Envelope: one section at a time, full width, tabs in its heading line
+        const int tab = proc.keysTab;
+        zoneSec = tab == 0 ? a : juce::Rectangle<int>();
+        instSec = tab == 1 ? a : juce::Rectangle<int>();
+        envSec  = tab == 2 ? a : juce::Rectangle<int>();
+        for (auto* c : zoneParts()) c->setVisible (tab == 0);
+        for (auto* c : instParts()) c->setVisible (tab == 1);
+        for (auto* c : envParts())  c->setVisible (tab == 2);
+        auto sec = a.reduced (10, 6);
         {
-            auto t = z.removeFromTop (22);
-            nextZone.setBounds (t.removeFromRight (28));
+            auto t = sec.removeFromTop (24);
+            for (auto* b : { &tabZone, &tabInst, &tabEnv }) b->setBounds (t.removeFromLeft (b == &tabZone ? 70 : 96));
+            t.removeFromLeft (16);
+            nextZone.setBounds (t.removeFromRight (28).reduced (0, 1));
             t.removeFromRight (4);
-            prevZone.setBounds (t.removeFromRight (28));
-            zoneTitle.setBounds (t.withTrimmedLeft (60));
+            prevZone.setBounds (t.removeFromRight (28).reduced (0, 1));
+            zoneTitle.setBounds (t);
+            sec.removeFromTop (8);
         }
+        auto z = sec;
         // One row of fields, left to right. Each takes one column, except tab buttons (a RadioField),
         // which take one per button; nullptr leaves a column empty.
         auto row = [&] (std::initializer_list<juce::Component*> cs)
@@ -646,11 +679,11 @@ public:
         };
         wave.setBounds (z.removeFromTop (96).reduced (3, 0));
         row ({ &fLo, &fHi, &bLoVel, &bHiVel,  &fXin, &fXout, &fSel});
-        row ({ &revB, &bVol, &bOfs, &susModes, &bLs,  &bLe });
+        row ({ &revB, &bVol, &bOfs, &susModes, &bLs,  &bLe, &bLoopDet });
         
         z.removeFromTop (6);
         
-        row ({ &bTune, &bPan, &bEnd, &relModes, &bRel, nullptr, &bXf });     // Start and End join the loop points
+        row ({ &bTune, &bPan, &bEnd, &relModes, &bRel, &bRelXf, &bRelDet, &bXf });     // Start and End join the loop points
         row ({ &bRoot, &snapF, &oneShotF, nullptr, nullptr, nullptr });     // loop modes, as in Ableton's Sampler: 3 + 1 + 2 empty = sixths
 //        row ({  });                  // 4 + 1 + 1 empty
 //        {
@@ -671,14 +704,15 @@ public:
   
         
         
-        auto ir = instSec.reduced (10, 6).withTrimmedTop (20);
+        const auto knobRow = sec.removeFromTop (92);      // the Instrument and Envelope tabs: one row of knobs at the top
+        auto ir = knobRow;
         for (auto* k : { &volume, &transpose, &detune, &vel, &bend, &selector }) k->setBounds (ir.removeFromLeft (76));
         {
             auto c = ir.removeFromLeft (100).reduced (4, 0);
             selCcLabel.setBounds (c.removeFromTop (18)); c.removeFromTop (4);
             selCc.setBounds (c.removeFromTop (26));
         }
-        auto er = envSec.reduced (10, 6).withTrimmedTop (20);
+        auto er = knobRow;
         for (auto* k : { &attack, &decay, &sustain, &release }) k->setBounds (er.removeFromLeft (66));
         ftype.setBounds (er.removeFromLeft (96).reduced (4, 0).removeFromTop (46));
         for (auto* k : { &cutoff, &reso }) k->setBounds (er.removeFromLeft (66));
@@ -779,4 +813,25 @@ private:
          attack { "Attack" }, decay { "Decay" }, sustain { "Sustain" }, release { "Release" }, cutoff { "Frequency" }, reso { "Resonance" };
     Choice ftype { "Filter", { "Off", "Low-pass", "High-pass", "Band-pass" } };
     juce::Rectangle<int> zoneSec, instSec, envSec;
+    BarSlider bLoopDet { "Loop detune" }, bRelXf { "Release xfade" }, bRelDet { "Release detune" };
+    juce::TextButton tabZone { "Zone" }, tabInst { "Instrument" }, tabEnv { "Envelope" };
+
+    // what's on each tab
+    std::vector<juce::Component*> zoneParts()
+    {
+        return { &zoneTitle, &prevZone, &nextZone, &wave, &fLo, &fHi, &fXin, &fXout, &fSel, &bRoot, &bLoVel, &bHiVel, &bTune, &bVol, &bPan,
+                 &bOfs, &bEnd, &bLs, &bLe, &bXf, &bRel, &bLoopDet, &bRelXf, &bRelDet, &revB, &snapF, &oneShotF, &susModes, &relModes };
+    }
+    std::vector<juce::Component*> instParts() { return { &volume, &transpose, &detune, &vel, &bend, &selector, &selCcLabel, &selCc }; }
+    std::vector<juce::Component*> envParts()  { return { &attack, &decay, &sustain, &release, &ftype, &cutoff, &reso }; }
+
+public:
+    void showTab (int t)
+    {
+        proc.keysTab = juce::jlimit (0, 2, t);
+        tabZone.setToggleState (proc.keysTab == 0, juce::dontSendNotification);
+        tabInst.setToggleState (proc.keysTab == 1, juce::dontSendNotification);
+        tabEnv.setToggleState (proc.keysTab == 2, juce::dontSendNotification);
+        resized(); repaint();
+    }
 };

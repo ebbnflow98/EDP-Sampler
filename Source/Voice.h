@@ -28,6 +28,8 @@ struct VoiceStart
     bool pingPong = false;        // the sustain loop goes back and forth
     int relLoop = 0;              // after release (LoopMode::sustain): 0 to the end, 1 loop, 2 back and forth
     double relLoopStart = 0;      // the release loop: from here to endFrame
+    double relXfade = 0;          // the release loop's crossfade, frames
+    double loopTune = 1, relTune = 1;   // pitch ratios while in the sustain loop / the release loop (their Detune)
     double semis = 0;             // static pitch offset (key distance from root, zone tune)
     float gainL = 1, gainR = 1;   // zone level, velocity, crossfades, zone pan
     int choke = 0;
@@ -54,6 +56,7 @@ public:
         ord = orderNum;
         // the crossfade needs audio before the loop start, and can't be longer than the loop
         st.loopXfade = juce::jlimit (0.0, juce::jmin (st.loopStart, st.loopEnd - st.loopStart), st.loopXfade);
+        st.relXfade = juce::jlimit (0.0, juce::jmax (0.0, juce::jmin (st.relLoopStart, st.endFrame - st.relLoopStart)), st.relXfade);
         pos = st.reverse ? st.endFrame : st.startFrame;
         dir = 1;
         baseInc = st.sample->sampleRate / sampleRate;
@@ -143,15 +146,18 @@ public:
             const float f = (float) (pos - i0);
             float l = hermite (s0, len, i0, f, wraps);
             float r = s1 == s0 ? l : hermite (s1, len, i0, f, wraps);
-            if (wraps && st.loopXfade >= 1)
+            // loop crossfade: the end of a forward loop fades into the audio just before the loop start,
+            // which is where the playhead continues after jumping back (the sustain loop, or the release loop)
+            const bool relWraps = relLooping && st.relLoop == 1;
+            const double seamA = relWraps ? st.relLoopStart : st.loopStart, seamB = relWraps ? st.endFrame : st.loopEnd + 1;
+            const double seamX = relWraps ? st.relXfade : st.loopXfade;
+            if ((wraps || relWraps) && seamX >= 1)
             {
-                // loop crossfade: the end of the loop fades into the audio just before the loop start,
-                // which is where the playhead continues after jumping back
-                const double fadeFrom = st.loopEnd + 1 - st.loopXfade;
+                const double fadeFrom = seamB - seamX;
                 if (pos > fadeFrom)
                 {
-                    const double t = juce::jlimit (0.0, 1.0, (pos - fadeFrom) / st.loopXfade);
-                    const double other = pos - (st.loopEnd - st.loopStart + 1);
+                    const double t = juce::jlimit (0.0, 1.0, (pos - fadeFrom) / seamX);
+                    const double other = pos - (seamB - seamA);
                     const int j0 = (int) other; const float jf = (float) (other - j0);
                     const float ol = hermite (s0, len, j0, jf, false), orr = s1 == s0 ? ol : hermite (s1, len, j0, jf, false);
                     const float a = (float) std::cos (t * juce::MathConstants<double>::halfPi), b = (float) std::sin (t * juce::MathConstants<double>::halfPi);
@@ -188,7 +194,10 @@ public:
             if (R != nullptr) { L[i] += l * gL; R[i] += r * gR; }
             else L[i] += 0.5f * (l * gL + r * gR);
 
-            pos += st.reverse ? -inc : inc * dir;
+            // Detune: the sustain loop and the release loop can each be retuned while they play
+            const double tune = susLoop && pos >= st.loopStart ? st.loopTune
+                              : relLooping && pos >= st.relLoopStart ? st.relTune : 1.0;
+            pos += st.reverse ? -inc : inc * tune * dir;
             if (susLoop)
             {
                 if (! st.pingPong) { if (pos >= st.loopEnd + 1) pos -= st.loopEnd - st.loopStart + 1; }

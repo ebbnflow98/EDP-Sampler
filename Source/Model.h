@@ -45,6 +45,9 @@ struct Zone
     bool pingPong = false;        // the sustain loop goes back and forth (Ableton: Back-and-Forth Sustain Loop)
     int releaseLoop = 0;          // with LoopMode::sustain, after note-off: 0 play to End, 1 loop, 2 back and forth
     int releaseLoopStart = -1;    // where that release loop starts (it ends at End); -1 = halfway between Loop end and End
+    float loopDetune = 0;         // cents, while playing the sustain loop (Ableton: the loop's Detune)
+    float releaseXfade = 0;       // ms, the release loop's crossfade
+    float releaseDetune = 0;      // cents, while playing the release loop
     int selLo = 0, selHi = 127;   // plays when the instrument's Selector is in this range (like a chain)
     int xinLo = 0, xinHi = 0;     // velocity fade in (inactive when hi <= lo)
     int xoutLo = 127, xoutHi = 127;

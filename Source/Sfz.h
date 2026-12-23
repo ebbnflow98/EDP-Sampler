@@ -293,6 +293,9 @@ namespace Sfz
                 const auto rl = r.str ("edp_release_loop");                         // ours: the release loop (Ableton-style)
                 z.releaseLoop = rl == "forward" ? 1 : rl == "alternate" ? 2 : 0;
                 z.releaseLoopStart = (int) r.num ("edp_release_loop_start", -1);
+                z.releaseXfade = (float) juce::jlimit (0.0, 2000.0, r.num ("edp_release_loop_crossfade", 0) * 1000);
+                z.loopDetune = (float) juce::jlimit (-50.0, 50.0, r.num ("edp_loop_tune", 0));
+                z.releaseDetune = (float) juce::jlimit (-50.0, 50.0, r.num ("edp_release_loop_tune", 0));
             }
             // chains: a range on the CC that switches them (locc / hicc)
             for (auto& k : r.op.getAllKeys())
@@ -703,10 +706,13 @@ namespace Sfz
                     if (z.loopEnd >= 0) o.add ("loop_end=" + juce::String (z.loopEnd));
                     if (z.xfade > 0) o.add ("loop_crossfade=" + num (z.xfade / 1000));
                     if (z.pingPong) o.add ("loop_type=alternate");
+                    if (z.loopDetune != 0) o.add ("edp_loop_tune=" + num (z.loopDetune));
                     if (z.loop == LoopMode::sustain && z.releaseLoop > 0)
                     {
                         o.add (juce::String ("edp_release_loop=") + (z.releaseLoop == 2 ? "alternate" : "forward"));
                         if (z.releaseLoopStart >= 0) o.add ("edp_release_loop_start=" + juce::String (z.releaseLoopStart));
+                        if (z.releaseXfade > 0) o.add ("edp_release_loop_crossfade=" + num (z.releaseXfade / 1000));
+                        if (z.releaseDetune != 0) o.add ("edp_release_loop_tune=" + num (z.releaseDetune));
                     }
                     break;
                 case LoopMode::oneShot: o.add ("loop_mode=one_shot"); break;

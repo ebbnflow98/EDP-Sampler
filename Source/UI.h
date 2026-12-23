@@ -187,11 +187,30 @@ struct Field : public juce::Component
     void resized() override { auto r = getLocalBounds(); label.setBounds (r.removeFromTop (16)); ed.setBounds (r.removeFromTop (26)); }
 };
 
-// An on/off switch with a label above it, the same height as a Field
+// An on/off switch drawn like a Field's text box: "Off", or "On" lit in the accent colour; click to switch
+struct FieldToggle : public juce::Button
+{
+    FieldToggle() : juce::Button ({}) { setClickingTogglesState (true); }
+    void paintButton (juce::Graphics& g, bool over, bool down) override
+    {
+        auto r = getLocalBounds();
+        const bool on = getToggleState();
+        g.setColour (Theme::field);
+        g.fillRect (r);
+        g.setColour (on ? Theme::accent : (over || down) ? Theme::dim : Theme::line);
+        g.drawRect (r, 1);
+        g.setColour (on ? Theme::accent : Theme::text);
+        g.setFont (Theme::font (14));
+        g.drawText (on ? "On" : "Off", r.withTrimmedLeft (6), juce::Justification::centredLeft);
+        if (! isEnabled()) { g.setColour (Theme::panel.withAlpha (0.5f)); g.fillRect (r); }
+    }
+};
+
+// An on/off switch with a label above it, the same height and look as a Field
 struct ToggleField : public juce::Component
 {
     juce::Label label;
-    juce::ToggleButton button;
+    FieldToggle button;
 
     ToggleField (const juce::String& text)
     {
