@@ -5,7 +5,8 @@ using namespace juce;
 
 namespace
 {
-    String msString (float v, int)  { return v >= 1000 ? String (v / 1000, 2) + " s" : String (v, v < 10 ? 1 : 0) + " ms"; }
+    // (String (v, 0) would print every digit, so whole numbers go through roundToInt)
+    String msString (float v, int)  { return v >= 1000 ? String (v / 1000, 2) + " s" : v < 10 ? String (v, 1) + " ms" : String (roundToInt (v)) + " ms"; }
     String pctString (float v, int) { return String (roundToInt (v * 100)) + " %"; }
     String hzString (float v, int)  { return v < 1000 ? String (roundToInt (v)) + " Hz" : String (v / 1000, 2) + " kHz"; }
     String dbString (float v, int)  { return v <= -59.9f ? String ("-inf dB") : String (v, 1) + " dB"; }
@@ -29,7 +30,7 @@ AudioProcessorValueTreeState::ParameterLayout SamplerProcessor::createLayout (in
         // pad groups go to the host unless this is EDP Sampler; Keys groups unless this is EDP Drum Rack
         void add (std::unique_ptr<AudioProcessorParameterGroup> g)
         {
-            const bool isKeys = g->getID() == "keys" || g->getID() == "keyssel";
+            const bool isKeys = g->getID() == "keys" || g->getID() == "keyssel" || g->getID() == "keyspenv";
             if (kind < 0 || (kind == keys) == isKeys) real.add (std::move (g));
             else spare.push_back (std::move (g));
         }
@@ -119,6 +120,27 @@ AudioProcessorValueTreeState::ParameterLayout SamplerProcessor::createLayout (in
     ks->addChild (std::make_unique<AudioParameterFloat> (pid ("k_select"), "Keys Selector", NormalisableRange<float> (0, 127, 1), 0.0f,
                                                          attr ([] (float v, int) { return String (roundToInt (v)); })));
     layout.add (std::move (ks));
+    // Keys: the pitch envelope (Ableton Sampler's P.Env), last of all
+    auto pe = std::make_unique<AudioProcessorParameterGroup> ("keyspenv", "Keys Pitch Envelope", " | ");
+    auto pct = attr ([] (float v, int) { return String (roundToInt (v)) + " %"; });
+    pe->addChild (std::make_unique<AudioParameterBool> (pid ("k_pe_on"), "Pitch Env On", false));
+    pe->addChild (std::make_unique<AudioParameterFloat> (pid ("k_pe_amount"), "Pitch Env Amount", NormalisableRange<float> (-48, 48, 0.01f), 0.0f,
+                                                         attr ([] (float v, int) { return String (v, std::abs (v - std::round (v)) < 0.005f ? 0 : 2) + " st"; })));
+    pe->addChild (std::make_unique<AudioParameterFloat> (pid ("k_pe_init"), "Pitch Env Initial", NormalisableRange<float> (-100, 100, 0.1f), 0.0f, pct));
+    pe->addChild (std::make_unique<AudioParameterFloat> (pid ("k_pe_peak"), "Pitch Env Peak", NormalisableRange<float> (-100, 100, 0.1f), 100.0f, pct));
+    pe->addChild (std::make_unique<AudioParameterFloat> (pid ("k_pe_sus"), "Pitch Env Sustain", NormalisableRange<float> (-100, 100, 0.1f), 0.0f, pct));
+    pe->addChild (std::make_unique<AudioParameterFloat> (pid ("k_pe_end"), "Pitch Env End", NormalisableRange<float> (-100, 100, 0.1f), 0.0f, pct));
+    pe->addChild (std::make_unique<AudioParameterFloat> (pid ("k_pe_att"), "Pitch Env Attack", skewed (0, 20000, 300), 0.0f, attr (msString)));
+    pe->addChild (std::make_unique<AudioParameterFloat> (pid ("k_pe_dec"), "Pitch Env Decay", skewed (1, 60000, 600), 600.0f, attr (msString)));
+    pe->addChild (std::make_unique<AudioParameterFloat> (pid ("k_pe_rel"), "Pitch Env Release", skewed (1, 60000, 600), 50.0f, attr (msString)));
+    auto slope = attr ([] (float v, int) { return String (roundToInt (v * 100)) + " %"; });
+    pe->addChild (std::make_unique<AudioParameterFloat> (pid ("k_pe_aslope"), "Pitch Env Attack Slope", NormalisableRange<float> (-1, 1, 0.01f), 0.0f, slope));
+    pe->addChild (std::make_unique<AudioParameterFloat> (pid ("k_pe_dslope"), "Pitch Env Decay Slope", NormalisableRange<float> (-1, 1, 0.01f), 0.6f, slope));
+    pe->addChild (std::make_unique<AudioParameterFloat> (pid ("k_pe_rslope"), "Pitch Env Release Slope", NormalisableRange<float> (-1, 1, 0.01f), 0.6f, slope));
+    pe->addChild (std::make_unique<AudioParameterChoice> (pid ("k_pe_loop"), "Pitch Env Loop", StringArray { "None", "Trigger", "Loop" }, 0));
+    pe->addChild (std::make_unique<AudioParameterFloat> (pid ("k_pe_time"), "Pitch Env Loop Time", skewed (1, 20000, 300), 100.0f, attr (msString)));
+    pe->addChild (std::make_unique<AudioParameterFloat> (pid ("k_pe_timevel"), "Pitch Env Time<Vel", NormalisableRange<float> (-100, 100, 1), 0.0f, pct));
+    layout.add (std::move (pe));
     return std::move (layout.real);
 }
 
@@ -168,6 +190,9 @@ SamplerProcessor::SamplerProcessor (int k)
     kAttack = g ("k_attack"); kDecay = g ("k_decay"); kSustain = g ("k_sustain"); kRelease = g ("k_release");
     kFtype = g ("k_ftype"); kCutoff = g ("k_cutoff"); kReso = g ("k_reso"); kBend = g ("k_bend");
     kSelect = g ("k_select");
+    for (auto* id : { "k_pe_on", "k_pe_amount", "k_pe_init", "k_pe_peak", "k_pe_sus", "k_pe_end", "k_pe_att", "k_pe_dec", "k_pe_rel",
+                      "k_pe_aslope", "k_pe_dslope", "k_pe_rslope", "k_pe_loop", "k_pe_time", "k_pe_timevel" })
+        kPenv.push_back (g (id));
 
     startTimer (500);
 }
@@ -319,6 +344,7 @@ KeysGlobals SamplerProcessor::getKeysGlobals() const
     g.attack = kAttack->load(); g.decay = kDecay->load(); g.sustain = kSustain->load(); g.release = kRelease->load();
     g.ftype = roundToInt (kFtype->load()); g.cutoff = kCutoff->load(); g.q = kReso->load(); g.velsens = kVelsens->load();
     g.select = kSelect->load(); g.selectorCc = keysSelectorCc.load();
+    g.penv = pitchEnv();
     return g;
 }
 
@@ -330,6 +356,15 @@ void SamplerProcessor::applyKeysGlobals (const KeysGlobals& g)
     if (g.hasRelease) setParam ("k_release", g.release);
     if (g.hasFilter) { setParam ("k_ftype", (float) g.ftype); setParam ("k_cutoff", g.cutoff); setParam ("k_reso", g.q); }
     setParam ("k_select", g.hasSelect ? g.select : 0.0f);
+    {
+        // the pitch envelope: as saved, or the defaults (off) for an instrument without one
+        const auto& p = g.penv;
+        setParam ("k_pe_on", p.on ? 1.0f : 0.0f); setParam ("k_pe_amount", p.amount);
+        setParam ("k_pe_init", p.init * 100); setParam ("k_pe_peak", p.peak * 100); setParam ("k_pe_sus", p.sus * 100); setParam ("k_pe_end", p.end * 100);
+        setParam ("k_pe_att", p.attMs); setParam ("k_pe_dec", p.decMs); setParam ("k_pe_rel", p.relMs);
+        setParam ("k_pe_aslope", p.attSlope); setParam ("k_pe_dslope", p.decSlope); setParam ("k_pe_rslope", p.relSlope);
+        setParam ("k_pe_loop", (float) p.loop); setParam ("k_pe_time", p.loopMs); setParam ("k_pe_timevel", p.timeVel);
+    }
     keysSelectorCc = g.selectorCc;
     keysCcValue = -1;
 }
@@ -912,6 +947,7 @@ LiveParams SamplerProcessor::keysLive() const
     lp.attackMs = kAttack->load(); lp.decayMs = kDecay->load(); lp.sustain = kSustain->load() / 100; lp.releaseMs = kRelease->load();
     lp.ftype = roundToInt (kFtype->load()); lp.cutoff = kCutoff->load(); lp.q = kReso->load();
     lp.semis = kTranspose->load() + kDetune->load() * 0.01 + bend * kBend->load();
+    lp.penv = pitchEnv();
     return lp;
 }
 
@@ -996,6 +1032,7 @@ void SamplerProcessor::handleMidi (const MidiMessage& m, const Program& prog, co
             auto& s = *z.sample;
             VoiceStart st;
             st.sample = z.sample; st.note = note; st.zone = (int) (&z - prog.zones.data());
+            st.velocity = vel / 127.0f;
             const int last = s.length() - 1;
             st.endFrame = (z.end < 0 || z.end > last) ? last : z.end;
             st.startFrame = jlimit (0.0, jmax (0.0, st.endFrame - 1), (double) z.offset);

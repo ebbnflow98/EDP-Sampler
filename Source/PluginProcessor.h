@@ -165,7 +165,7 @@ public:
     std::atomic<int> version { 0 };                // bumps when samples / zones / mode change
     int selectedPad = baseNote, selectedZone = 0;
     int drumTab = 0;
-    int keysTab = 0;                // Keys page: 0 Zone, 1 Instrument, 2 Envelope
+    int keysTab = 0;                // Keys page: 0 Sample, 1 Pitch, 2 Instrument, 3 Envelope
     // Keys: the instrument's Selector (chains), the zone map's vertical axis (0 velocity, 1 chain), map folded away
     std::atomic<int> keysSelectorCc { -1 }, keysCcValue { -1 };
     int keysYAxis = 0;
@@ -233,6 +233,20 @@ private:
     void handleController (int source, int number, int channel, float value01, const Program&);
     std::atomic<float> *master, *kTranspose, *kDetune, *kVelsens, *kAttack, *kDecay, *kSustain, *kRelease,
                        *kFtype, *kCutoff, *kReso, *kBend, *kSelect;
+    std::vector<std::atomic<float>*> kPenv;      // the pitch envelope's parameters, in the order of pitchEnv()
+public:
+    PitchEnvParams pitchEnv() const
+    {
+        PitchEnvParams p;
+        auto v = [this] (int i) { return kPenv[(size_t) i]->load(); };
+        p.on = v (0) > 0.5f; p.amount = v (1);
+        p.init = v (2) / 100; p.peak = v (3) / 100; p.sus = v (4) / 100; p.end = v (5) / 100;
+        p.attMs = v (6); p.decMs = v (7); p.relMs = v (8);
+        p.attSlope = v (9); p.decSlope = v (10); p.relSlope = v (11);
+        p.loop = juce::roundToInt (v (12)); p.loopMs = v (13); p.timeVel = v (14);
+        return p;
+    }
+private:
     float lastKSelect = -1;
 
     JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR (SamplerProcessor)

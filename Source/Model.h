@@ -146,6 +146,20 @@ struct Program : public juce::ReferenceCountedObject
     }
 };
 
+// The pitch envelope (Keys), as in Ableton's Sampler: Initial -> Attack -> Peak -> Decay -> Sustain (held)
+// -> Release -> End. Levels are -1..1 of Amount (semitones). Slopes -1..1 bend each segment (0: straight).
+struct PitchEnvParams
+{
+    bool on = false;
+    float amount = 0;                                   // semitones at level 1
+    float init = 0, peak = 1, sus = 0, end = 0;         // -1..1
+    float attMs = 0, decMs = 600, relMs = 50;
+    float attSlope = 0, decSlope = 0, relSlope = 0;
+    int loop = 0;                                       // 0 None, 1 Trigger, 2 Loop
+    float loopMs = 100;                                 // Loop / Trigger: Sustain back to Initial in this time
+    float timeVel = 0;                                  // %: + makes the times shorter for harder notes
+};
+
 //==============================================================================
 // Snap: the zero crossing nearest frame f (where the waveform, all channels together, crosses the centre line),
 // so Start, End and loop points don't click. Looks up to 'reach' frames either way; f itself if there's none.

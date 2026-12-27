@@ -31,6 +31,7 @@ struct KeysGlobals
     bool hasSelect = false;
     // which ones the file actually set
     bool hasAttack = false, hasDecay = false, hasSustain = false, hasRelease = false, hasFilter = false, hasVel = false;
+    PitchEnvParams penv;                                              // the pitch envelope (default: off)
 };
 
 namespace Sfz
@@ -322,6 +323,28 @@ namespace Sfz
             if ((g.hasDecay = r.has ("ampeg_decay")))     g.decay = (float) r.num ("ampeg_decay", 0) * 1000;
             if ((g.hasSustain = r.has ("ampeg_sustain"))) g.sustain = (float) r.num ("ampeg_sustain", 100);
             if ((g.hasRelease = r.has ("ampeg_release"))) g.release = (float) r.num ("ampeg_release", 0) * 1000;
+            // the pitch envelope: ours exactly (edp_penv_*), else SFZ's pitcheg_* (start, attack to full, decay, sustain, release to 0)
+            {
+                auto& pe = g.penv;
+                if (r.has ("edp_penv_amount"))
+                {
+                    pe.on = r.num ("edp_penv_on", 1) > 0.5; pe.amount = (float) r.num ("edp_penv_amount", 0);
+                    pe.init = (float) r.num ("edp_penv_initial", 0) / 100; pe.peak = (float) r.num ("edp_penv_peak", 100) / 100;
+                    pe.sus = (float) r.num ("edp_penv_sustain", 0) / 100; pe.end = (float) r.num ("edp_penv_end", 0) / 100;
+                    pe.attMs = (float) r.num ("edp_penv_attack", 0) * 1000; pe.decMs = (float) r.num ("edp_penv_decay", 0.6) * 1000; pe.relMs = (float) r.num ("edp_penv_release", 0.05) * 1000;
+                    pe.attSlope = (float) r.num ("edp_penv_attack_slope", 0); pe.decSlope = (float) r.num ("edp_penv_decay_slope", 0.6); pe.relSlope = (float) r.num ("edp_penv_release_slope", 0.6);
+                    const auto lm = r.str ("edp_penv_loop");
+                    pe.loop = lm == "trigger" ? 1 : lm == "loop" ? 2 : 0;
+                    pe.loopMs = (float) r.num ("edp_penv_time", 0.1) * 1000; pe.timeVel = (float) r.num ("edp_penv_timevel", 0);
+                }
+                else if (r.has ("pitcheg_depth"))
+                {
+                    pe.on = true; pe.amount = (float) r.num ("pitcheg_depth", 0) / 100;
+                    pe.init = (float) r.num ("pitcheg_start", 0) / 100; pe.peak = 1; pe.sus = (float) r.num ("pitcheg_sustain", 0) / 100; pe.end = 0;
+                    pe.attMs = (float) r.num ("pitcheg_attack", 0) * 1000; pe.decMs = (float) r.num ("pitcheg_decay", 0) * 1000; pe.relMs = (float) r.num ("pitcheg_release", 0) * 1000;
+                    pe.decSlope = pe.relSlope = 0;
+                }
+            }
             if ((g.hasFilter = (r.has ("fil_type") || r.has ("cutoff"))))
             {
                 g.ftype = r.has ("fil_type") ? filterType (r.op["fil_type"]) : 1;
@@ -673,6 +696,32 @@ namespace Sfz
             gl.add (juce::String ("fil_type=") + (g.ftype == 1 ? "lpf_2p" : g.ftype == 2 ? "hpf_2p" : "bpf_2p"));
             gl.add ("cutoff=" + num (g.cutoff));
             gl.add ("resonance=" + num (dbFromQ (g.q)));
+        }
+        if (g.penv.on && g.penv.amount != 0)
+        {
+            // the pitch envelope: SFZ's pitcheg_* for other players (they have no Peak or End level, so the
+            // depth is the peak), and ours exactly
+            const auto& p = g.penv;
+            if (std::abs (p.peak) > 0.001f)
+            {
+                gl.add ("pitcheg_depth=" + num (p.amount * p.peak * 100));
+                gl.add ("pitcheg_start=" + num (p.init / p.peak * 100));
+                gl.add ("pitcheg_sustain=" + num (juce::jlimit (0.0f, 100.0f, p.sus / p.peak * 100)));
+            }
+            gl.add ("pitcheg_attack=" + num (p.attMs / 1000)); gl.add ("pitcheg_decay=" + num (p.decMs / 1000)); gl.add ("pitcheg_release=" + num (p.relMs / 1000));
+        }
+        {
+            const auto& p = g.penv;
+            if (p.on || p.amount != 0)
+            {
+                gl.add (juce::String ("edp_penv_on=") + (p.on ? "1" : "0")); gl.add ("edp_penv_amount=" + num (p.amount));
+                gl.add ("edp_penv_initial=" + num (p.init * 100)); gl.add ("edp_penv_peak=" + num (p.peak * 100));
+                gl.add ("edp_penv_sustain=" + num (p.sus * 100)); gl.add ("edp_penv_end=" + num (p.end * 100));
+                gl.add ("edp_penv_attack=" + num (p.attMs / 1000)); gl.add ("edp_penv_decay=" + num (p.decMs / 1000)); gl.add ("edp_penv_release=" + num (p.relMs / 1000));
+                gl.add ("edp_penv_attack_slope=" + num (p.attSlope)); gl.add ("edp_penv_decay_slope=" + num (p.decSlope)); gl.add ("edp_penv_release_slope=" + num (p.relSlope));
+                gl.add (juce::String ("edp_penv_loop=") + (p.loop == 1 ? "trigger" : p.loop == 2 ? "loop" : "none"));
+                gl.add ("edp_penv_time=" + num (p.loopMs / 1000)); gl.add ("edp_penv_timevel=" + num (p.timeVel));
+            }
         }
         gl.add ("edp_ksel=" + num (g.select));
         gl.add ("edp_kselcc=" + juce::String (g.selectorCc));

@@ -3,6 +3,7 @@
 #include "Model.h"
 
 // Settings a voice reads every block (so knob moves affect sounding notes).
+
 struct LiveParams
 {
     float attackMs = 0, decayMs = 600, sustain = 1, releaseMs = 50;
@@ -12,6 +13,7 @@ struct LiveParams
     int scratch = 0;              // drum pads: 0 off, 1 jump (the playhead jumps to Position), 2 scrub (it follows Position)
     double position = 0;          // 0..1 of the part that plays (start to end)
     int block = 512;              // samples until the next update (scrubbing glides across it)
+    PitchEnvParams penv;          // Keys only
 };
 
 // Fixed at note-on.
@@ -34,6 +36,7 @@ struct VoiceStart
     float gainL = 1, gainR = 1;   // zone level, velocity, crossfades, zone pan
     int choke = 0;
     int zone = -1;                // Keys: which zone it plays
+    float velocity = 1;           // 0..1 (the pitch envelope's Time<Vel)
 };
 
 class Voice
@@ -67,6 +70,7 @@ public:
         if (lp.scratch > 0) pos = frameAt (lp.position);   // Jump and Scrub start at Position
         scrubTo = frameAt (lp.position);
         update (lp);
+        pe = PeState();
         isActive = true;
     }
 
@@ -197,7 +201,8 @@ public:
             // Detune: the sustain loop and the release loop can each be retuned while they play
             const double tune = susLoop && pos >= st.loopStart ? st.loopTune
                               : relLooping && pos >= st.relLoopStart ? st.relTune : 1.0;
-            pos += st.reverse ? -inc : inc * tune * dir;
+            const double penv = live.penv.on ? std::exp2 (pitchEnvStep() / 12.0) : 1.0;
+            pos += st.reverse ? -inc * penv : inc * tune * penv * dir;
             if (susLoop)
             {
                 if (! st.pingPong) { if (pos >= st.loopEnd + 1) pos -= st.loopEnd - st.loopStart + 1; }
@@ -215,8 +220,62 @@ private:
     // In Scrub mode the note lasts while it's held, even for one-shot pads.
     void release()
     {
+        // the pitch envelope: Release (in Trigger mode, once the attack and decay have run)
+        if (live.penv.loop == 1 && (pe.stage == 0 || pe.stage == 1 || pe.stage == 4)) pe.pendingRelease = true;
+        else { pe.from = pe.value; pe.stage = 3; pe.t = 0; }
         if (st.loop != LoopMode::oneShot || live.scratch == 2) { rel = true; stage = 2; }
         if (st.loop == LoopMode::sustain) dir = 1;      // released: on towards the end
+    }
+
+    // the pitch envelope, one sample on: its value in semitones
+    struct PeState { int stage = 0; double t = 0, from = 0; double value = 0; bool started = false, pendingRelease = false; };
+    PeState pe;
+public:
+    static double shape (double x, double slope)          // 0..1 -> 0..1; slope > 0: fast start, < 0: slow start
+    {
+        x = juce::jlimit (0.0, 1.0, x);
+        if (slope > 0) return 1.0 - std::pow (1.0 - x, 1.0 + 3.0 * slope);
+        if (slope < 0) return std::pow (x, 1.0 - 3.0 * slope);
+        return x;
+    }
+private:
+    double pitchEnvStep()
+    {
+        const auto& p = live.penv;
+        const double tv = juce::jmax (0.02, 1.0 - p.timeVel / 100.0 * st.velocity);     // Time<Vel
+        const double sr = sampleRate / 1000.0 * tv;                                     // samples per ms, scaled
+        if (! pe.started) { pe.started = true; pe.stage = 0; pe.t = 0; pe.from = p.init; }
+        auto len = [&] (float ms) { return juce::jmax (1.0, ms * sr); };
+        switch (pe.stage)
+        {
+            case 0:     // attack: from Initial (or where a loop left it) to Peak
+                pe.value = pe.from + (p.peak - pe.from) * shape (pe.t / len (p.attMs), p.attSlope);
+                if (++pe.t >= len (p.attMs)) { pe.stage = 1; pe.t = 0; }
+                break;
+            case 1:     // decay: Peak to Sustain
+                pe.value = p.peak + (p.sus - p.peak) * shape (pe.t / len (p.decMs), p.decSlope);
+                if (++pe.t >= len (p.decMs))
+                {
+                    pe.t = 0;
+                    if (pe.pendingRelease) { pe.pendingRelease = false; pe.from = p.sus; pe.stage = 3; }
+                    else if (p.loop != 0 && ! rel) { pe.from = p.sus; pe.stage = 4; }     // still held: round again
+                    else pe.stage = 2;
+                }
+                break;
+            case 2:     // sustain
+                pe.value = p.sus;
+                break;
+            case 3:     // release: to End
+                pe.value = pe.from + (p.end - pe.from) * shape (pe.t / len (p.relMs), p.relSlope);
+                if (pe.t < len (p.relMs)) ++pe.t;
+                break;
+            case 4:     // Loop / Trigger: Sustain back to Initial in Time, then the attack again
+                pe.value = pe.from + (p.init - pe.from) * juce::jlimit (0.0, 1.0, pe.t / len (p.loopMs));
+                if (++pe.t >= len (p.loopMs)) { pe.stage = 0; pe.t = 0; pe.from = p.init; }
+                break;
+            default: break;
+        }
+        return pe.value * p.amount;
     }
 
     // back and forth between a and b: turn round at either end
