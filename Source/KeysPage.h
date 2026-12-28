@@ -1,6 +1,7 @@
 #pragma once
 
 #include "UI.h"
+#include "PitchEnv.h"
 
 // Shared key range for the zone map and the keyboard under it.
 struct KeyView
@@ -424,7 +425,9 @@ public:
         for (auto* b : { &bLoopDet, &bRelXf, &bRelDet }) addAndMakeVisible (b);
         // tabs
         int ti = 0;
-        for (auto* t : { &tabZone, &tabInst, &tabEnv })
+        addChildComponent (pitchPanel);
+        addChildComponent (filterPanel);
+        for (auto* t : { &tabZone, &tabPitch, &tabInst, &tabEnv })
         {
             t->setClickingTogglesState (true);
             t->setRadioGroupId (7301, juce::dontSendNotification);
@@ -633,7 +636,7 @@ public:
         auto bar = a.removeFromBottom (32);
         a.removeFromBottom (8);
         for (auto* b : { &delB, &dupB, &autoB, &redoB, &undoB }) { b->setBounds (bar.removeFromRight (b == &autoB ? 100 : 76)); bar.removeFromRight (6); }
-        mapBtn.setButtonText (shown ? "Hide map" : "Show map");
+        mapBtn.setButtonText (shown ? "Hide zone" : "Show zone");
         mapBtn.setBounds (bar.removeFromLeft (96));
         bar.removeFromLeft (10);
         velAxis.setBounds (bar.removeFromLeft (80));
@@ -643,16 +646,19 @@ public:
         
         // Zone | Instrument | Envelope: one section at a time, full width, tabs in its heading line
         const int tab = proc.keysTab;
+        // (the section boxes: Sample's is zoneSec; Pitch, Instrument and Envelope draw in the same place)
         zoneSec = tab == 0 ? a : juce::Rectangle<int>();
-        instSec = tab == 1 ? a : juce::Rectangle<int>();
-        envSec  = tab == 2 ? a : juce::Rectangle<int>();
+        instSec = tab == 1 || tab == 2 ? a : juce::Rectangle<int>();
+        envSec  = tab == 3 ? a : juce::Rectangle<int>();
         for (auto* c : zoneParts()) c->setVisible (tab == 0);
-        for (auto* c : instParts()) c->setVisible (tab == 1);
-        for (auto* c : envParts())  c->setVisible (tab == 2);
+        for (auto* c : instParts()) c->setVisible (tab == 2);
+        for (auto* c : envParts())  c->setVisible (false);      // (the old Envelope knobs: now on Filter/Global)
+        pitchPanel.setVisible (tab == 1);
+        filterPanel.setVisible (tab == 3);
         auto sec = a.reduced (10, 6);
         {
             auto t = sec.removeFromTop (24);
-            for (auto* b : { &tabZone, &tabInst, &tabEnv }) b->setBounds (t.removeFromLeft (b == &tabZone ? 70 : 96));
+            for (auto* b : { &tabZone, &tabPitch, &tabInst, &tabEnv }) b->setBounds (t.removeFromLeft (b == &tabZone || b == &tabPitch ? 76 : b == &tabEnv ? 110 : 96));
             t.removeFromLeft (16);
             nextZone.setBounds (t.removeFromRight (28).reduced (0, 1));
             t.removeFromRight (4);
@@ -704,6 +710,8 @@ public:
   
         
         
+        pitchPanel.setBounds (sec);
+        filterPanel.setBounds (sec);
         const auto knobRow = sec.removeFromTop (92);      // the Instrument and Envelope tabs: one row of knobs at the top
         auto ir = knobRow;
         for (auto* k : { &volume, &transpose, &detune, &vel, &bend, &selector }) k->setBounds (ir.removeFromLeft (76));
@@ -739,7 +747,7 @@ private:
     juce::Label hint, zoneTitle;
     juce::TextButton undoB { "Undo" }, redoB { "Redo" }, autoB { "Auto-map" }, dupB { "Duplicate" }, delB { "Delete" };
 public:
-    juce::TextButton mapBtn { "Hide map" }, velAxis { "Velocity" }, chainAxis { "Chain" };
+    juce::TextButton mapBtn { "Hide zone" }, velAxis { "Velocity" }, chainAxis { "Chain" };
     Knob selector { "Selector" };
     juce::ComboBox selCc;
     juce::Label selCcLabel;
@@ -814,7 +822,9 @@ private:
     Choice ftype { "Filter", { "Off", "Low-pass", "High-pass", "Band-pass" } };
     juce::Rectangle<int> zoneSec, instSec, envSec;
     BarSlider bLoopDet { "Loop detune" }, bRelXf { "Release xfade" }, bRelDet { "Release detune" };
-    juce::TextButton tabZone { "Zone" }, tabInst { "Instrument" }, tabEnv { "Envelope" };
+    juce::TextButton tabZone { "Sample" }, tabPitch { "Pitch" }, tabInst { "Instrument" }, tabEnv { "Filter/Global" };
+    PitchEnvPanel pitchPanel { proc };
+    FilterGlobalPanel filterPanel { proc };
 
     // what's on each tab
     std::vector<juce::Component*> zoneParts()
@@ -828,10 +838,11 @@ private:
 public:
     void showTab (int t)
     {
-        proc.keysTab = juce::jlimit (0, 2, t);
+        proc.keysTab = juce::jlimit (0, 3, t);
         tabZone.setToggleState (proc.keysTab == 0, juce::dontSendNotification);
-        tabInst.setToggleState (proc.keysTab == 1, juce::dontSendNotification);
-        tabEnv.setToggleState (proc.keysTab == 2, juce::dontSendNotification);
+        tabPitch.setToggleState (proc.keysTab == 1, juce::dontSendNotification);
+        tabInst.setToggleState (proc.keysTab == 2, juce::dontSendNotification);
+        tabEnv.setToggleState (proc.keysTab == 3, juce::dontSendNotification);
         resized(); repaint();
     }
 };

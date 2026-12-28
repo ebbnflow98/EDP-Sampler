@@ -146,6 +146,82 @@ struct Program : public juce::ReferenceCountedObject
     }
 };
 
+// An envelope as in Ableton's Sampler (pitch, filter and volume): Initial -> Attack -> Peak -> Decay -> Sustain
+// (held) -> Release -> End. Slopes -1..1 bend each segment (0: straight). Levels are the envelope's own units:
+// -1..1 of Amount for pitch and filter, gain (0..1) for volume.
+struct EnvParams
+{
+    bool on = false;
+    float amount = 0;                                   // pitch / filter: semitones at level 1
+    float init = 0, peak = 1, sus = 0, end = 0;
+    float attMs = 0, decMs = 600, relMs = 50;
+    float attSlope = 0, decSlope = 0, relSlope = 0;
+    int loop = 0;                                       // 0 None, 1 Trigger, 2 Loop
+    float loopMs = 100;                                 // Loop / Trigger: Sustain back to Initial in this time
+    float timeVel = 0;                                  // %: + makes the times shorter for harder notes
+};
+using PitchEnvParams = EnvParams;
+
+// One envelope's progress through a note
+struct EnvGen
+{
+    int stage = 0;                // 0 attack, 1 decay, 2 sustain, 3 release, 4 loop back to Initial
+    double t = 0, from = 0, value = 0;
+    bool started = false, pendingRelease = false;
+
+    static double shape (double x, double slope)        // 0..1 -> 0..1; slope > 0: fast start, < 0: slow start
+    {
+        x = juce::jlimit (0.0, 1.0, x);
+        if (slope > 0) return 1.0 - std::pow (1.0 - x, 1.0 + 3.0 * slope);
+        if (slope < 0) return std::pow (x, 1.0 - 3.0 * slope);
+        return x;
+    }
+    // samplesPerMs: the sample rate / 1000, already scaled by the instrument's Time and Time<Key; velocity 0..1
+    double step (const EnvParams& p, double samplesPerMs, float velocity, bool held)
+    {
+        const double sr = samplesPerMs * juce::jmax (0.02, 1.0 - p.timeVel / 100.0 * velocity);   // Time<Vel
+        if (! started) { started = true; stage = 0; t = 0; from = p.init; }
+        auto len = [&] (float ms) { return juce::jmax (1.0, ms * sr); };
+        switch (stage)
+        {
+            case 0:     // attack: from Initial (or where a loop left it) to Peak
+                value = from + (p.peak - from) * shape (t / len (p.attMs), p.attSlope);
+                if (++t >= len (p.attMs)) { stage = 1; t = 0; }
+                break;
+            case 1:     // decay: Peak to Sustain
+                value = p.peak + (p.sus - p.peak) * shape (t / len (p.decMs), p.decSlope);
+                if (++t >= len (p.decMs))
+                {
+                    t = 0;
+                    if (pendingRelease) { pendingRelease = false; from = p.sus; stage = 3; relDone = false; }
+                    else if (p.loop != 0 && held) { from = p.sus; stage = 4; }     // still held: round again
+                    else stage = 2;
+                }
+                break;
+            case 2:     // sustain
+                value = p.sus;
+                break;
+            case 3:     // release: to End
+                value = from + (p.end - from) * shape (t / len (p.relMs), p.relSlope);
+                if (t < len (p.relMs)) ++t; else relDone = true;
+                break;
+            case 4:     // Loop / Trigger: Sustain back to Initial in Time, then the attack again
+                value = from + (p.init - from) * juce::jlimit (0.0, 1.0, t / len (p.loopMs));
+                if (++t >= len (p.loopMs)) { stage = 0; t = 0; from = p.init; }
+                break;
+            default: break;
+        }
+        return value;
+    }
+    // note-off: the release (in Trigger mode, once the attack and decay have run)
+    void release (const EnvParams& p)
+    {
+        if (p.loop == 1 && (stage == 0 || stage == 1 || stage == 4)) pendingRelease = true;
+        else { from = value; stage = 3; t = 0; relDone = false; }
+    }
+    bool relDone = false;         // the release has reached End
+};
+
 //==============================================================================
 // Snap: the zero crossing nearest frame f (where the waveform, all channels together, crosses the centre line),
 // so Start, End and loop points don't click. Looks up to 'reach' frames either way; f itself if there's none.
