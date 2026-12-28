@@ -13,7 +13,14 @@ struct LiveParams
     int scratch = 0;              // drum pads: 0 off, 1 jump (the playhead jumps to Position), 2 scrub (it follows Position)
     double position = 0;          // 0..1 of the part that plays (start to end)
     int block = 512;              // samples until the next update (scrubbing glides across it)
-    PitchEnvParams penv;          // Keys only
+    // Keys only (Ableton Sampler style):
+    EnvParams penv, fenv, aenv;   // pitch, filter (amount in semitones of cutoff) and volume envelopes
+    bool useAenv = false;         // the volume envelope instead of the simple attack/decay/release (drum pads)
+    bool slope24 = false;         // filter: 24 dB/oct (two stages)
+    float driveDb = 0;            // filter drive
+    float fVel = 0, fKey = 0;     // filter cutoff: % of 4 octaves at full velocity; % key tracking (from C3)
+    int shaper = 0;               // 0 off, 1 soft, 2 hard, 3 sine, 4 4-bit
+    float shAmount = 0;           // 0..1
 };
 
 // Fixed at note-on.
@@ -36,7 +43,10 @@ struct VoiceStart
     float gainL = 1, gainR = 1;   // zone level, velocity, crossfades, zone pan
     int choke = 0;
     int zone = -1;                // Keys: which zone it plays
-    float velocity = 1;           // 0..1 (the pitch envelope's Time<Vel)
+    float velocity = 1;           // 0..1 (the envelopes' Time<Vel, the filter's Vel)
+    double envScale = 1;          // envelope times x this (the instrument's Time and Time<Key)
+    double glideSemis = 0;        // Glide: starts this far from its pitch...
+    double glideMs = 0;           // ...and slides there in this time
 };
 
 class Voice
@@ -52,6 +62,7 @@ public:
     float samplePos() const noexcept    { return st.sample == nullptr ? 0.0f : (float) (pos / juce::jmax (1, st.sample->length())); }
     juce::uint64 order() const noexcept { return ord; }
     bool released() const noexcept      { return rel; }
+    bool isChoking() const noexcept     { return choking; }
 
     void start (VoiceStart s, juce::uint64 orderNum, const LiveParams& lp)
     {
@@ -64,13 +75,16 @@ public:
         dir = 1;
         baseInc = st.sample->sampleRate / sampleRate;
         env = 0; stage = 0; rel = false; held = false; choking = false; chokeGain = 1;
-        f1L = f2L = f1R = f2R = 0;
+        f1L = f2L = f1R = f2R = 0; f3L = f4L = f3R = f4R = 0;
+        pe = EnvGen(); fe = EnvGen(); ae = EnvGen();
+        glideLeft = st.glideMs > 0 && st.glideSemis != 0 ? juce::jmax (1, (int) (st.glideMs * 0.001 * sr())) : 0;
+        glideLen = juce::jmax (1, glideLeft);
+        coefCount = 0; lastFc = -1;
         xfLeft = 0; dcL = dcR = dcInL = dcInR = 0; scrubGain = 0; wasScrubbing = false;
         lastPosition = lp.position;
         if (lp.scratch > 0) pos = frameAt (lp.position);   // Jump and Scrub start at Position
         scrubTo = frameAt (lp.position);
         update (lp);
-        pe = PeState();
         isActive = true;
     }
 
@@ -88,10 +102,10 @@ public:
         attackStep = lp.attackMs > 0 ? 1.0f / (float) (lp.attackMs * 0.001 * sampleRate) : 1.0f;
         decayCoef = (float) std::exp (-6.9 / (juce::jmax (1.0f, lp.decayMs) * 0.001 * sampleRate));
         releaseCoef = (float) std::exp (-6.9 / (juce::jmax (1.0f, lp.releaseMs) * 0.001 * sampleRate));
-        const double fc = juce::jlimit (20.0, sampleRate * 0.45, (double) lp.cutoff);
-        const double g = std::tan (juce::MathConstants<double>::pi * fc / sampleRate);
         fk = 1.0 / juce::jmax (0.1, (double) lp.q);
-        fa1 = 1.0 / (1.0 + g * (g + fk)); fa2 = g * fa1; fa3 = g * fa2;
+        lastFc = -1; coefCount = 0;
+        setCutoff ((float) cutoffBase());
+        driveGain = lp.driveDb > 0 ? juce::Decibels::decibelsToGain (lp.driveDb) : 1.0f;
     }
 
     // Note-off. With the sustain pedal down the voice waits for the pedal.
@@ -178,8 +192,15 @@ public:
                 --xfLeft;
             }
 
-            // envelope: linear attack, exponential decay to sustain, exponential release
-            if (stage == 0)      { env += attackStep; if (env >= 1) { env = 1; stage = 1; } }
+            if (live.useAenv)
+            {
+                // the volume envelope (Keys)
+                env = (float) ae.step (live.aenv, spm(), st.velocity, ! rel);
+                if (ae.relDone && env < 1.0e-4f) { kill(); return; }
+                if (ae.stage == 2 && live.aenv.sus <= 0 && live.aenv.loop == 0) { kill(); return; }
+            }
+            // drum pads: linear attack, exponential decay to sustain, exponential release
+            else if (stage == 0) { env += attackStep; if (env >= 1) { env = 1; stage = 1; } }
             else if (stage == 1) { env = live.sustain + (env - live.sustain) * decayCoef; if (live.sustain <= 0 && env < 1.0e-4f) { kill(); return; } }
             else                 { env *= releaseCoef; if (env < 1.0e-4f) { kill(); return; } }
 
@@ -191,9 +212,18 @@ public:
 
             if (live.ftype > 0)
             {
+                // the cutoff moves with the filter envelope (worked out every 16 samples)
+                if (live.fenv.on && live.fenv.amount != 0)
+                {
+                    const double v = fe.step (live.fenv, spm(), st.velocity, ! rel);
+                    if (--coefCount <= 0) { coefCount = 16; setCutoff ((float) (cutoffBase() * std::exp2 (v * live.fenv.amount / 12.0))); }
+                }
+                if (driveGain > 1) { l = std::tanh (l * driveGain); r = std::tanh (r * driveGain); }
                 l = svf (l, f1L, f2L);
                 r = svf (r, f1R, f2R);
+                if (live.slope24) { l = svf (l, f3L, f4L); r = svf (r, f3R, f4R); }
             }
+            if (live.shaper > 0) { l = shape1 (l); r = shape1 (r); }
 
             if (R != nullptr) { L[i] += l * gL; R[i] += r * gR; }
             else L[i] += 0.5f * (l * gL + r * gR);
@@ -201,7 +231,10 @@ public:
             // Detune: the sustain loop and the release loop can each be retuned while they play
             const double tune = susLoop && pos >= st.loopStart ? st.loopTune
                               : relLooping && pos >= st.relLoopStart ? st.relTune : 1.0;
-            const double penv = live.penv.on ? std::exp2 (pitchEnvStep() / 12.0) : 1.0;
+            // the pitch envelope and Glide (semitones)
+            double semis = live.penv.on ? pe.step (live.penv, spm(), st.velocity, ! rel) * live.penv.amount : 0.0;
+            if (glideLeft > 0) { semis += st.glideSemis * glideLeft / (double) glideLen; --glideLeft; }
+            const double penv = semis != 0 ? std::exp2 (semis / 12.0) : 1.0;
             pos += st.reverse ? -inc * penv : inc * tune * penv * dir;
             if (susLoop)
             {
@@ -220,64 +253,18 @@ private:
     // In Scrub mode the note lasts while it's held, even for one-shot pads.
     void release()
     {
-        // the pitch envelope: Release (in Trigger mode, once the attack and decay have run)
-        if (live.penv.loop == 1 && (pe.stage == 0 || pe.stage == 1 || pe.stage == 4)) pe.pendingRelease = true;
-        else { pe.from = pe.value; pe.stage = 3; pe.t = 0; }
-        if (st.loop != LoopMode::oneShot || live.scratch == 2) { rel = true; stage = 2; }
+        if (st.loop != LoopMode::oneShot || live.scratch == 2)
+        {
+            rel = true; stage = 2;
+            // the envelopes' releases (in Trigger mode, once the attack and decay have run)
+            pe.release (live.penv); fe.release (live.fenv); ae.release (live.aenv);
+        }
         if (st.loop == LoopMode::sustain) dir = 1;      // released: on towards the end
     }
 
-    // the pitch envelope, one sample on: its value in semitones
-    struct PeState { int stage = 0; double t = 0, from = 0; double value = 0; bool started = false, pendingRelease = false; };
-    PeState pe;
 public:
-    static double shape (double x, double slope)          // 0..1 -> 0..1; slope > 0: fast start, < 0: slow start
-    {
-        x = juce::jlimit (0.0, 1.0, x);
-        if (slope > 0) return 1.0 - std::pow (1.0 - x, 1.0 + 3.0 * slope);
-        if (slope < 0) return std::pow (x, 1.0 - 3.0 * slope);
-        return x;
-    }
+    static double shape (double x, double slope) { return EnvGen::shape (x, slope); }
 private:
-    double pitchEnvStep()
-    {
-        const auto& p = live.penv;
-        const double tv = juce::jmax (0.02, 1.0 - p.timeVel / 100.0 * st.velocity);     // Time<Vel
-        const double sr = sampleRate / 1000.0 * tv;                                     // samples per ms, scaled
-        if (! pe.started) { pe.started = true; pe.stage = 0; pe.t = 0; pe.from = p.init; }
-        auto len = [&] (float ms) { return juce::jmax (1.0, ms * sr); };
-        switch (pe.stage)
-        {
-            case 0:     // attack: from Initial (or where a loop left it) to Peak
-                pe.value = pe.from + (p.peak - pe.from) * shape (pe.t / len (p.attMs), p.attSlope);
-                if (++pe.t >= len (p.attMs)) { pe.stage = 1; pe.t = 0; }
-                break;
-            case 1:     // decay: Peak to Sustain
-                pe.value = p.peak + (p.sus - p.peak) * shape (pe.t / len (p.decMs), p.decSlope);
-                if (++pe.t >= len (p.decMs))
-                {
-                    pe.t = 0;
-                    if (pe.pendingRelease) { pe.pendingRelease = false; pe.from = p.sus; pe.stage = 3; }
-                    else if (p.loop != 0 && ! rel) { pe.from = p.sus; pe.stage = 4; }     // still held: round again
-                    else pe.stage = 2;
-                }
-                break;
-            case 2:     // sustain
-                pe.value = p.sus;
-                break;
-            case 3:     // release: to End
-                pe.value = pe.from + (p.end - pe.from) * shape (pe.t / len (p.relMs), p.relSlope);
-                if (pe.t < len (p.relMs)) ++pe.t;
-                break;
-            case 4:     // Loop / Trigger: Sustain back to Initial in Time, then the attack again
-                pe.value = pe.from + (p.init - pe.from) * juce::jlimit (0.0, 1.0, pe.t / len (p.loopMs));
-                if (++pe.t >= len (p.loopMs)) { pe.stage = 0; pe.t = 0; pe.from = p.init; }
-                break;
-            default: break;
-        }
-        return pe.value * p.amount;
-    }
-
     // back and forth between a and b: turn round at either end
     void bounce (double a, double b)
     {
@@ -356,8 +343,39 @@ private:
         const double v1 = fa1 * ic1 + fa2 * v3;
         const double v2 = ic2 + fa2 * ic1 + fa3 * v3;
         ic1 = 2 * v1 - ic1; ic2 = 2 * v2 - ic2;
-        return (float) (live.ftype == 1 ? v2 : live.ftype == 2 ? x - fk * v1 - v2 : v1);
+        // 1 low-pass, 2 high-pass, 3 band-pass, 4 notch
+        return (float) (live.ftype == 1 ? v2 : live.ftype == 2 ? x - fk * v1 - v2 : live.ftype == 3 ? v1 : x - fk * v1);
     }
+
+    void setCutoff (float hz)
+    {
+        const double fc = juce::jlimit (20.0, sampleRate * 0.45, (double) hz);
+        if (std::abs (fc - lastFc) < 0.01) return;
+        lastFc = fc;
+        const double g = std::tan (juce::MathConstants<double>::pi * fc / sampleRate);
+        fa1 = 1.0 / (1.0 + g * (g + fk)); fa2 = g * fa1; fa3 = g * fa2;
+    }
+    // the cutoff before the filter envelope: Freq, moved by velocity (Vel) and key (Key, from C3)
+    double cutoffBase() const
+    {
+        if (st.pad >= 0) return live.cutoff;
+        return live.cutoff * std::exp2 ((live.fVel / 100.0 * 48.0 * st.velocity + live.fKey / 100.0 * (st.note - 60)) / 12.0);
+    }
+    float shape1 (float x) const
+    {
+        // the Shaper: Amount drives it harder (4-bit: fewer levels)
+        const float d = 1.0f + live.shAmount * 9.0f;
+        switch (live.shaper)
+        {
+            case 1: return std::tanh (x * d) / std::tanh (d) * juce::jmin (1.0f, d);
+            case 2: return juce::jlimit (-1.0f, 1.0f, x * d);
+            case 3: return std::sin (juce::jlimit (-1.0f, 1.0f, x * d) * juce::MathConstants<float>::halfPi);
+            case 4: return std::round (juce::jlimit (-1.0f, 1.0f, x * d) * 8.0f) / 8.0f;      // 4 bits: 16 levels
+            default: return x;
+        }
+    }
+    double sr() const { return sampleRate; }
+    double spm() const { return sampleRate / 1000.0 * st.envScale; }
 
     float hermite (const float* d, int len, int i, float f, bool looping) const noexcept
     {
@@ -384,6 +402,9 @@ private:
     int scrubN = 0, xfLeft = 0, xfLen = 1;
     float scrubGain = 0, dcL = 0, dcR = 0, dcInL = 0, dcInR = 0;
     bool wasScrubbing = false;
-    double fa1 = 0, fa2 = 0, fa3 = 0, fk = 1, f1L = 0, f2L = 0, f1R = 0, f2R = 0;
+    double fa1 = 0, fa2 = 0, fa3 = 0, fk = 1, f1L = 0, f2L = 0, f1R = 0, f2R = 0, f3L = 0, f4L = 0, f3R = 0, f4R = 0;
+    double lastFc = -1; int coefCount = 0; float driveGain = 1;
+    EnvGen pe, fe, ae;            // pitch, filter and volume envelopes (Keys)
+    int glideLeft = 0, glideLen = 1;
     juce::uint64 ord = 0;
 };

@@ -165,7 +165,7 @@ public:
     std::atomic<int> version { 0 };                // bumps when samples / zones / mode change
     int selectedPad = baseNote, selectedZone = 0;
     int drumTab = 0;
-    int keysTab = 0;                // Keys page: 0 Sample, 1 Pitch, 2 Instrument, 3 Envelope
+    int keysTab = 0;                // Keys page: 0 Sample, 1 Pitch, 2 Instrument, 3 Filter/Global
     // Keys: the instrument's Selector (chains), the zone map's vertical axis (0 velocity, 1 chain), map folded away
     std::atomic<int> keysSelectorCc { -1 }, keysCcValue { -1 };
     int keysYAxis = 0;
@@ -234,7 +234,37 @@ private:
     std::atomic<float> *master, *kTranspose, *kDetune, *kVelsens, *kAttack, *kDecay, *kSustain, *kRelease,
                        *kFtype, *kCutoff, *kReso, *kBend, *kSelect;
     std::vector<std::atomic<float>*> kPenv;      // the pitch envelope's parameters, in the order of pitchEnv()
+    std::vector<std::atomic<float>*> kFenv;      // the filter envelope's, the same order
+    std::map<juce::String, std::atomic<float>*> kGlob;   // the Filter/Global page's other settings, by ID
+    int lastKeysNote = -1;                       // Glide: the note it glides from
 public:
+    static const std::vector<const char*>& keysExtraIds();    // saved with the instrument as edp_<ID>
+    float gv (const char* id) const { auto it = kGlob.find (id); return it != kGlob.end() ? it->second->load() : 0.0f; }
+    EnvParams filterEnv() const
+    {
+        EnvParams p;
+        auto v = [this] (int i) { return kFenv[(size_t) i]->load(); };
+        p.on = v (0) > 0.5f; p.amount = v (1);
+        p.init = v (2) / 100; p.peak = v (3) / 100; p.sus = v (4) / 100; p.end = v (5) / 100;
+        p.attMs = v (6); p.decMs = v (7); p.relMs = v (8);
+        p.attSlope = v (9); p.decSlope = v (10); p.relSlope = v (11);
+        p.loop = juce::roundToInt (v (12)); p.loopMs = v (13); p.timeVel = v (14);
+        return p;
+    }
+    // the volume envelope, in gain: Initial and Peak in dB (-70: silent), Sustain the Keys Sustain (%), to silence on release
+    EnvParams volumeEnv() const
+    {
+        EnvParams p;
+        auto gain = [] (float db) { return db <= -69.95f ? 0.0f : juce::Decibels::decibelsToGain (db); };
+        p.on = true; p.amount = 1;
+        p.init = gain (gv ("k_a_init")); p.peak = gain (gv ("k_a_peak")); p.sus = kSustain->load() / 100; p.end = 0;
+        p.attMs = kAttack->load(); p.decMs = kDecay->load(); p.relMs = kRelease->load();
+        p.attSlope = gv ("k_a_aslope"); p.decSlope = gv ("k_a_dslope"); p.relSlope = gv ("k_a_rslope");
+        p.loop = juce::roundToInt (gv ("k_a_loop")); p.loopMs = gv ("k_a_time"); p.timeVel = gv ("k_a_timevel");
+        return p;
+    }
+    int activeVoices() const { int n = 0; for (auto& v : voices) if (v.active() && ! v.isChoking()) ++n; return n; }   // (for tests)
+    static int voicesFor (int choice) { static const int v[] = { 1, 2, 3, 4, 5, 6, 8, 10, 12, 16, 24, 32 }; return v[juce::jlimit (0, 11, choice)]; }
     PitchEnvParams pitchEnv() const
     {
         PitchEnvParams p;

@@ -426,6 +426,7 @@ public:
         // tabs
         int ti = 0;
         addChildComponent (pitchPanel);
+        addChildComponent (filterPanel);
         for (auto* t : { &tabZone, &tabPitch, &tabInst, &tabEnv })
         {
             t->setClickingTogglesState (true);
@@ -651,12 +652,13 @@ public:
         envSec  = tab == 3 ? a : juce::Rectangle<int>();
         for (auto* c : zoneParts()) c->setVisible (tab == 0);
         for (auto* c : instParts()) c->setVisible (tab == 2);
-        for (auto* c : envParts())  c->setVisible (tab == 3);
+        for (auto* c : envParts())  c->setVisible (false);      // (the old Envelope knobs: now on Filter/Global)
         pitchPanel.setVisible (tab == 1);
+        filterPanel.setVisible (tab == 3);
         auto sec = a.reduced (10, 6);
         {
             auto t = sec.removeFromTop (24);
-            for (auto* b : { &tabZone, &tabPitch, &tabInst, &tabEnv }) b->setBounds (t.removeFromLeft (b == &tabZone || b == &tabPitch ? 76 : 96));
+            for (auto* b : { &tabZone, &tabPitch, &tabInst, &tabEnv }) b->setBounds (t.removeFromLeft (b == &tabZone || b == &tabPitch ? 76 : b == &tabEnv ? 110 : 96));
             t.removeFromLeft (16);
             nextZone.setBounds (t.removeFromRight (28).reduced (0, 1));
             t.removeFromRight (4);
@@ -709,6 +711,7 @@ public:
         
         
         pitchPanel.setBounds (sec);
+        filterPanel.setBounds (sec);
         const auto knobRow = sec.removeFromTop (92);      // the Instrument and Envelope tabs: one row of knobs at the top
         auto ir = knobRow;
         for (auto* k : { &volume, &transpose, &detune, &vel, &bend, &selector }) k->setBounds (ir.removeFromLeft (76));
@@ -819,8 +822,9 @@ private:
     Choice ftype { "Filter", { "Off", "Low-pass", "High-pass", "Band-pass" } };
     juce::Rectangle<int> zoneSec, instSec, envSec;
     BarSlider bLoopDet { "Loop detune" }, bRelXf { "Release xfade" }, bRelDet { "Release detune" };
-    juce::TextButton tabZone { "Sample" }, tabPitch { "Pitch" }, tabInst { "Instrument" }, tabEnv { "Envelope" };
+    juce::TextButton tabZone { "Sample" }, tabPitch { "Pitch" }, tabInst { "Instrument" }, tabEnv { "Filter/Global" };
     PitchEnvPanel pitchPanel { proc };
+    FilterGlobalPanel filterPanel { proc };
 
     // what's on each tab
     std::vector<juce::Component*> zoneParts()

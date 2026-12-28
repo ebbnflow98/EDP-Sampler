@@ -32,6 +32,8 @@ struct KeysGlobals
     // which ones the file actually set
     bool hasAttack = false, hasDecay = false, hasSustain = false, hasRelease = false, hasFilter = false, hasVel = false;
     PitchEnvParams penv;                                              // the pitch envelope (default: off)
+    // the Filter/Global page and the rest (parameter ID -> value): saved as edp_<ID>; not in the file -> its default
+    std::map<juce::String, float> settings;
 };
 
 namespace Sfz
@@ -323,6 +325,23 @@ namespace Sfz
             if ((g.hasDecay = r.has ("ampeg_decay")))     g.decay = (float) r.num ("ampeg_decay", 0) * 1000;
             if ((g.hasSustain = r.has ("ampeg_sustain"))) g.sustain = (float) r.num ("ampeg_sustain", 100);
             if ((g.hasRelease = r.has ("ampeg_release"))) g.release = (float) r.num ("ampeg_release", 0) * 1000;
+            // our other settings, exactly (edp_k_*)
+            for (auto& k : r.op.getAllKeys())
+                if (k.startsWith ("edp_k_")) g.settings[k.substring (4)] = (float) r.num (k.toRawUTF8(), 0);
+            // else what other players wrote: SFZ's filter envelope, start level, pan, filter key and velocity tracking
+            auto setIfNone = [&] (const char* id, float v) { if (! g.settings.count (id)) g.settings[id] = v; };
+            if (r.has ("fileg_depth") && ! g.settings.count ("k_fe_on"))
+            {
+                setIfNone ("k_fe_on", 1); setIfNone ("k_fe_amount", (float) juce::jlimit (-72.0, 72.0, r.num ("fileg_depth", 0) / 100));
+                setIfNone ("k_fe_init", (float) r.num ("fileg_start", 0)); setIfNone ("k_fe_peak", 100); setIfNone ("k_fe_sus", (float) r.num ("fileg_sustain", 0));
+                setIfNone ("k_fe_att", (float) r.num ("fileg_attack", 0) * 1000); setIfNone ("k_fe_dec", (float) r.num ("fileg_decay", 0) * 1000);
+                setIfNone ("k_fe_rel", (float) r.num ("fileg_release", 0) * 1000); setIfNone ("k_fe_dslope", 0); setIfNone ("k_fe_rslope", 0);
+            }
+            if (r.has ("ampeg_start")) { const double st = r.num ("ampeg_start", 0); setIfNone ("k_a_init", st <= 0 ? -70.0f : (float) juce::Decibels::gainToDecibels (st / 100.0)); }
+            if (r.has ("pan")) setIfNone ("k_pan", (float) r.num ("pan", 0));
+            if (r.has ("fil_keytrack")) setIfNone ("k_f_key", (float) juce::jlimit (0.0, 100.0, r.num ("fil_keytrack", 0)));
+            if (r.has ("fil_veltrack")) setIfNone ("k_f_vel", (float) juce::jlimit (0.0, 100.0, r.num ("fil_veltrack", 0) / 48.0));
+            if (r.str ("fil_type").contains ("_4p")) setIfNone ("k_f_slope", 1);
             // the pitch envelope: ours exactly (edp_penv_*), else SFZ's pitcheg_* (start, attack to full, decay, sustain, release to 0)
             {
                 auto& pe = g.penv;
@@ -348,6 +367,7 @@ namespace Sfz
             if ((g.hasFilter = (r.has ("fil_type") || r.has ("cutoff"))))
             {
                 g.ftype = r.has ("fil_type") ? filterType (r.op["fil_type"]) : 1;
+                if (r.str ("fil_type").startsWith ("brf")) g.ftype = 4;      // notch (Keys has one)
                 g.cutoff = (float) r.num ("cutoff", 20000);
                 g.q = qFromDb (r.num ("resonance", 0));
             }
@@ -693,7 +713,8 @@ namespace Sfz
                                "ampeg_sustain=" + num (g.sustain), "ampeg_release=" + num (g.release / 1000) };
         if (g.ftype > 0)
         {
-            gl.add (juce::String ("fil_type=") + (g.ftype == 1 ? "lpf_2p" : g.ftype == 2 ? "hpf_2p" : "bpf_2p"));
+            const bool four = g.settings.count ("k_f_slope") && g.settings.at ("k_f_slope") > 0.5f;
+            gl.add (juce::String ("fil_type=") + (g.ftype == 1 ? (four ? "lpf_4p" : "lpf_2p") : g.ftype == 2 ? (four ? "hpf_4p" : "hpf_2p") : g.ftype == 3 ? "bpf_2p" : "brf_2p"));
             gl.add ("cutoff=" + num (g.cutoff));
             gl.add ("resonance=" + num (dbFromQ (g.q)));
         }
@@ -722,6 +743,27 @@ namespace Sfz
                 gl.add (juce::String ("edp_penv_loop=") + (p.loop == 1 ? "trigger" : p.loop == 2 ? "loop" : "none"));
                 gl.add ("edp_penv_time=" + num (p.loopMs / 1000)); gl.add ("edp_penv_timevel=" + num (p.timeVel));
             }
+        }
+        {
+            // the Filter/Global settings: SFZ's own opcodes where there's one (for other players), and ours exactly
+            auto s = [&] (const char* id, float d) { auto it = g.settings.find (id); return it != g.settings.end() ? it->second : d; };
+            if (s ("k_fe_on", 0) > 0.5f && s ("k_fe_amount", 0) != 0 && g.ftype > 0)
+            {
+                const float pk = s ("k_fe_peak", 100);
+                if (std::abs (pk) > 0.1f)
+                {
+                    gl.add ("fileg_depth=" + num (s ("k_fe_amount", 0) * pk));
+                    gl.add ("fileg_start=" + num (s ("k_fe_init", 0) / pk * 100));
+                    gl.add ("fileg_sustain=" + num (juce::jlimit (0.0f, 100.0f, s ("k_fe_sus", 0) / pk * 100)));
+                }
+                gl.add ("fileg_attack=" + num (s ("k_fe_att", 0) / 1000)); gl.add ("fileg_decay=" + num (s ("k_fe_dec", 600) / 1000));
+                gl.add ("fileg_release=" + num (s ("k_fe_rel", 50) / 1000));
+            }
+            if (s ("k_a_init", -70) > -69.95f) gl.add ("ampeg_start=" + num (juce::Decibels::decibelsToGain (s ("k_a_init", -70)) * 100));
+            if (s ("k_pan", 0) != 0) gl.add ("pan=" + num (s ("k_pan", 0)));
+            if (s ("k_f_key", 0) != 0) gl.add ("fil_keytrack=" + num (s ("k_f_key", 0)));
+            if (s ("k_f_vel", 0) != 0) gl.add ("fil_veltrack=" + num (s ("k_f_vel", 0) * 48));
+            for (auto& [id, v] : g.settings) gl.add ("edp_" + id + "=" + num (v));
         }
         gl.add ("edp_ksel=" + num (g.select));
         gl.add ("edp_kselcc=" + juce::String (g.selectorCc));

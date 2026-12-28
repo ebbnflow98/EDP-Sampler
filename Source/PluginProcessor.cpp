@@ -1,4 +1,5 @@
 #include "PluginProcessor.h"
+#include <set>
 #include "PluginEditor.h"
 
 using namespace juce;
@@ -17,6 +18,7 @@ namespace
         r.setSkewForCentre (centre);
         return r;
     }
+    StringArray voiceChoices() { return { "1", "2", "3", "4", "5", "6", "8", "10", "12", "16", "24", "32" }; }
     auto attr (std::function<String (float, int)> fn) { return AudioParameterFloatAttributes().withStringFromValueFunction (std::move (fn)); }
 }
 
@@ -30,7 +32,7 @@ AudioProcessorValueTreeState::ParameterLayout SamplerProcessor::createLayout (in
         // pad groups go to the host unless this is EDP Sampler; Keys groups unless this is EDP Drum Rack
         void add (std::unique_ptr<AudioProcessorParameterGroup> g)
         {
-            const bool isKeys = g->getID() == "keys" || g->getID() == "keyssel" || g->getID() == "keyspenv";
+            const bool isKeys = g->getID() == "keys" || g->getID() == "keyssel" || g->getID() == "keyspenv" || g->getID() == "keysfg";
             if (kind < 0 || (kind == keys) == isKeys) real.add (std::move (g));
             else spare.push_back (std::move (g));
         }
@@ -46,9 +48,11 @@ AudioProcessorValueTreeState::ParameterLayout SamplerProcessor::createLayout (in
     keys->addChild (std::make_unique<AudioParameterFloat> (pid ("k_velsens"), "Keys Velocity", NormalisableRange<float> (0, 100, 1), 100.0f, attr ([] (float v, int) { return String (roundToInt (v)) + " %"; })));
     keys->addChild (std::make_unique<AudioParameterFloat> (pid ("k_attack"), "Keys Attack", skewed (0, 10000, 100), 2.0f, attr (msString)));
     keys->addChild (std::make_unique<AudioParameterFloat> (pid ("k_decay"), "Keys Decay", skewed (1, 20000, 600), 600.0f, attr (msString)));
-    keys->addChild (std::make_unique<AudioParameterFloat> (pid ("k_sustain"), "Keys Sustain", NormalisableRange<float> (0, 100, 0.1f), 100.0f, attr ([] (float v, int) { return String (roundToInt (v)) + " %"; })));
+    // (a level in %, shown in dB like Ableton's)
+    keys->addChild (std::make_unique<AudioParameterFloat> (pid ("k_sustain"), "Keys Sustain", NormalisableRange<float> (0, 100, 0.1f), 100.0f,
+                                                         attr ([] (float v, int) { return v <= 0.0316f ? String ("-inf dB") : String (Decibels::gainToDecibels (v / 100.0f), 1) + " dB"; })));
     keys->addChild (std::make_unique<AudioParameterFloat> (pid ("k_release"), "Keys Release", skewed (1, 20000, 600), 300.0f, attr (msString)));
-    keys->addChild (std::make_unique<AudioParameterChoice> (pid ("k_ftype"), "Keys Filter", StringArray { "Off", "Low-pass", "High-pass", "Band-pass" }, 0));
+    keys->addChild (std::make_unique<AudioParameterChoice> (pid ("k_ftype"), "Keys Filter", StringArray { "Off", "Low-pass", "High-pass", "Band-pass", "Notch" }, 0));
     keys->addChild (std::make_unique<AudioParameterFloat> (pid ("k_cutoff"), "Keys Cutoff", skewed (20, 20000, 1000), 20000.0f, attr (hzString)));
     keys->addChild (std::make_unique<AudioParameterFloat> (pid ("k_reso"), "Keys Resonance", skewed (0.5f, 10, 2), 0.707f, attr ([] (float v, int) { return String (v, 2); })));
     keys->addChild (std::make_unique<AudioParameterFloat> (pid ("k_bend"), "Keys Bend Range", NormalisableRange<float> (0, 24, 1), 2.0f, attr ([] (float v, int) { return String (roundToInt (v)) + " st"; })));
@@ -141,6 +145,61 @@ AudioProcessorValueTreeState::ParameterLayout SamplerProcessor::createLayout (in
     pe->addChild (std::make_unique<AudioParameterFloat> (pid ("k_pe_time"), "Pitch Env Loop Time", skewed (1, 20000, 300), 100.0f, attr (msString)));
     pe->addChild (std::make_unique<AudioParameterFloat> (pid ("k_pe_timevel"), "Pitch Env Time<Vel", NormalisableRange<float> (-100, 100, 1), 0.0f, pct));
     layout.add (std::move (pe));
+
+    // Keys: Ableton Sampler's Filter/Global page (and the Pitch page's Spread, Zone Shift and Glide)
+    auto fg = std::make_unique<AudioProcessorParameterGroup> ("keysfg", "Keys Filter & Global", " | ");
+    auto dbText = attr ([] (float v, int) { return v <= -69.95f ? String ("-inf dB") : String (v, 1) + " dB"; });
+    auto stText = attr ([] (float v, int) { return String (v, std::abs (v - std::round (v)) < 0.005f ? 0 : 2) + " st"; });
+    auto fl = [&] (const char* id, const char* name, NormalisableRange<float> r, float def, AudioParameterFloatAttributes a)
+    { fg->addChild (std::make_unique<AudioParameterFloat> (pid (id), name, r, def, a)); };
+    // filter
+    fg->addChild (std::make_unique<AudioParameterChoice> (pid ("k_f_slope"), "Filter Slope", StringArray { "12 dB", "24 dB" }, 0));
+    fl ("k_f_drive", "Filter Drive", NormalisableRange<float> (0, 24, 0.01f), 0.0f, dbText);
+    fl ("k_f_vel", "Filter Vel", NormalisableRange<float> (0, 100, 0.1f), 0.0f, pct);
+    fl ("k_f_key", "Filter Key", NormalisableRange<float> (0, 100, 0.1f), 0.0f, pct);
+    // filter envelope (like the pitch envelope; Amount in semitones of cutoff)
+    fg->addChild (std::make_unique<AudioParameterBool> (pid ("k_fe_on"), "Filter Env On", false));
+    fl ("k_fe_amount", "Filter Env Amount", NormalisableRange<float> (-72, 72, 0.01f), 0.0f, stText);
+    fl ("k_fe_init", "Filter Env Initial", NormalisableRange<float> (-100, 100, 0.1f), 0.0f, pct);
+    fl ("k_fe_peak", "Filter Env Peak", NormalisableRange<float> (-100, 100, 0.1f), 100.0f, pct);
+    fl ("k_fe_sus", "Filter Env Sustain", NormalisableRange<float> (-100, 100, 0.1f), 0.0f, pct);
+    fl ("k_fe_end", "Filter Env End", NormalisableRange<float> (-100, 100, 0.1f), 0.0f, pct);
+    fl ("k_fe_att", "Filter Env Attack", skewed (0, 20000, 300), 0.0f, attr (msString));
+    fl ("k_fe_dec", "Filter Env Decay", skewed (1, 60000, 600), 600.0f, attr (msString));
+    fl ("k_fe_rel", "Filter Env Release", skewed (1, 60000, 600), 50.0f, attr (msString));
+    fl ("k_fe_aslope", "Filter Env Attack Slope", NormalisableRange<float> (-1, 1, 0.01f), 0.0f, slope);
+    fl ("k_fe_dslope", "Filter Env Decay Slope", NormalisableRange<float> (-1, 1, 0.01f), 0.6f, slope);
+    fl ("k_fe_rslope", "Filter Env Release Slope", NormalisableRange<float> (-1, 1, 0.01f), 0.6f, slope);
+    fg->addChild (std::make_unique<AudioParameterChoice> (pid ("k_fe_loop"), "Filter Env Loop", StringArray { "None", "Trigger", "Loop" }, 0));
+    fl ("k_fe_time", "Filter Env Loop Time", skewed (1, 20000, 300), 100.0f, attr (msString));
+    fl ("k_fe_timevel", "Filter Env Time<Vel", NormalisableRange<float> (-100, 100, 1), 0.0f, pct);
+    // shaper
+    fg->addChild (std::make_unique<AudioParameterBool> (pid ("k_sh_on"), "Shaper On", false));
+    fg->addChild (std::make_unique<AudioParameterChoice> (pid ("k_sh_type"), "Shaper Type", StringArray { "Soft", "Hard", "Sine", "4 Bit" }, 0));
+    fl ("k_sh_amount", "Shaper Amount", NormalisableRange<float> (0, 100, 0.1f), 0.0f, pct);
+    // volume envelope (Attack, Decay, Sustain and Release are the Keys ones above)
+    fl ("k_a_init", "Volume Env Initial", NormalisableRange<float> (-70, 0, 0.1f), -70.0f, dbText);
+    fl ("k_a_peak", "Volume Env Peak", NormalisableRange<float> (-70, 0, 0.1f), 0.0f, dbText);
+    fl ("k_a_aslope", "Volume Env Attack Slope", NormalisableRange<float> (-1, 1, 0.01f), 0.0f, slope);
+    fl ("k_a_dslope", "Volume Env Decay Slope", NormalisableRange<float> (-1, 1, 0.01f), 0.6f, slope);
+    fl ("k_a_rslope", "Volume Env Release Slope", NormalisableRange<float> (-1, 1, 0.01f), 0.6f, slope);
+    fg->addChild (std::make_unique<AudioParameterChoice> (pid ("k_a_loop"), "Volume Env Loop", StringArray { "None", "Trigger", "Loop" }, 0));
+    fl ("k_a_time", "Volume Env Loop Time", skewed (1, 20000, 300), 100.0f, attr (msString));
+    fl ("k_a_timevel", "Volume Env Time<Vel", NormalisableRange<float> (-100, 100, 1), 0.0f, pct);
+    // global
+    fl ("k_pan", "Keys Pan", NormalisableRange<float> (-100, 100, 1), 0.0f,
+        attr ([] (float v, int) { const int p = roundToInt (v); return p == 0 ? String ("C") : String (std::abs (p)) + (p < 0 ? "L" : "R"); }));
+    fl ("k_panrnd", "Keys Pan<Rnd", NormalisableRange<float> (0, 100, 0.1f), 0.0f, pct);
+    fl ("k_time", "Keys Env Time", NormalisableRange<float> (-100, 100, 1), 0.0f, pct);
+    fl ("k_timekey", "Keys Env Time<Key", NormalisableRange<float> (-100, 100, 1), 0.0f, pct);
+    fg->addChild (std::make_unique<AudioParameterChoice> (pid ("k_voices"), "Keys Voices", voiceChoices(), voiceChoices().size() - 1));
+    fg->addChild (std::make_unique<AudioParameterBool> (pid ("k_retrig"), "Keys Retrigger", true));
+    // pitch page: Spread, Zone Shift, Glide
+    fl ("k_spread", "Keys Spread", NormalisableRange<float> (0, 100, 0.1f), 0.0f, pct);
+    fl ("k_zshift", "Keys Zone Shift", NormalisableRange<float> (-48, 48, 1), 0.0f, stText);
+    fg->addChild (std::make_unique<AudioParameterChoice> (pid ("k_glide"), "Keys Glide", StringArray { "Off", "Portamento", "Glide" }, 0));
+    fl ("k_glidetime", "Keys Glide Time", skewed (0, 5000, 300), 50.0f, attr (msString));
+    layout.add (std::move (fg));
     return std::move (layout.real);
 }
 
@@ -193,6 +252,13 @@ SamplerProcessor::SamplerProcessor (int k)
     for (auto* id : { "k_pe_on", "k_pe_amount", "k_pe_init", "k_pe_peak", "k_pe_sus", "k_pe_end", "k_pe_att", "k_pe_dec", "k_pe_rel",
                       "k_pe_aslope", "k_pe_dslope", "k_pe_rslope", "k_pe_loop", "k_pe_time", "k_pe_timevel" })
         kPenv.push_back (g (id));
+    for (auto* id : { "k_fe_on", "k_fe_amount", "k_fe_init", "k_fe_peak", "k_fe_sus", "k_fe_end", "k_fe_att", "k_fe_dec", "k_fe_rel",
+                      "k_fe_aslope", "k_fe_dslope", "k_fe_rslope", "k_fe_loop", "k_fe_time", "k_fe_timevel" })
+        kFenv.push_back (g (id));
+    for (auto* id : { "k_a_init", "k_a_peak", "k_a_aslope", "k_a_dslope", "k_a_rslope", "k_a_loop", "k_a_time", "k_a_timevel",
+                      "k_f_slope", "k_f_drive", "k_f_vel", "k_f_key", "k_sh_on", "k_sh_type", "k_sh_amount",
+                      "k_pan", "k_panrnd", "k_time", "k_timekey", "k_voices", "k_retrig", "k_spread", "k_zshift", "k_glide", "k_glidetime" })
+        kGlob[id] = g (id);
 
     startTimer (500);
 }
@@ -338,6 +404,18 @@ void SamplerProcessor::setPadParams (int note, const PadParams& pp)
     for (int i = 0; i < numPadValues; ++i) setPadValue (note, i, vals[i]);
 }
 
+const std::vector<const char*>& SamplerProcessor::keysExtraIds()
+{
+    static const std::vector<const char*> ids {
+        "k_f_slope", "k_f_drive", "k_f_vel", "k_f_key",
+        "k_fe_on", "k_fe_amount", "k_fe_init", "k_fe_peak", "k_fe_sus", "k_fe_end", "k_fe_att", "k_fe_dec", "k_fe_rel",
+        "k_fe_aslope", "k_fe_dslope", "k_fe_rslope", "k_fe_loop", "k_fe_time", "k_fe_timevel",
+        "k_sh_on", "k_sh_type", "k_sh_amount",
+        "k_a_init", "k_a_peak", "k_a_aslope", "k_a_dslope", "k_a_rslope", "k_a_loop", "k_a_time", "k_a_timevel",
+        "k_pan", "k_panrnd", "k_time", "k_timekey", "k_voices", "k_retrig", "k_spread", "k_zshift", "k_glide", "k_glidetime" };
+    return ids;
+}
+
 KeysGlobals SamplerProcessor::getKeysGlobals() const
 {
     KeysGlobals g;
@@ -345,6 +423,7 @@ KeysGlobals SamplerProcessor::getKeysGlobals() const
     g.ftype = roundToInt (kFtype->load()); g.cutoff = kCutoff->load(); g.q = kReso->load(); g.velsens = kVelsens->load();
     g.select = kSelect->load(); g.selectorCc = keysSelectorCc.load();
     g.penv = pitchEnv();
+    for (auto* id : keysExtraIds()) if (auto* v = apvts.getRawParameterValue (id)) g.settings[id] = v->load();
     return g;
 }
 
@@ -365,6 +444,13 @@ void SamplerProcessor::applyKeysGlobals (const KeysGlobals& g)
         setParam ("k_pe_aslope", p.attSlope); setParam ("k_pe_dslope", p.decSlope); setParam ("k_pe_rslope", p.relSlope);
         setParam ("k_pe_loop", (float) p.loop); setParam ("k_pe_time", p.loopMs); setParam ("k_pe_timevel", p.timeVel);
     }
+    // the Filter/Global page and the rest: as saved, or their defaults for an instrument without them
+    for (auto* id : keysExtraIds())
+        if (auto* q = apvts.getParameter (id))
+        {
+            auto it = g.settings.find (id);
+            setParam (id, it != g.settings.end() ? it->second : q->convertFrom0to1 (q->getDefaultValue()));
+        }
     keysSelectorCc = g.selectorCc;
     keysCcValue = -1;
 }
@@ -948,6 +1034,11 @@ LiveParams SamplerProcessor::keysLive() const
     lp.ftype = roundToInt (kFtype->load()); lp.cutoff = kCutoff->load(); lp.q = kReso->load();
     lp.semis = kTranspose->load() + kDetune->load() * 0.01 + bend * kBend->load();
     lp.penv = pitchEnv();
+    lp.fenv = filterEnv();
+    lp.aenv = volumeEnv(); lp.useAenv = true;
+    lp.slope24 = gv ("k_f_slope") > 0.5f; lp.driveDb = gv ("k_f_drive");
+    lp.fVel = gv ("k_f_vel"); lp.fKey = gv ("k_f_key");
+    lp.shaper = gv ("k_sh_on") > 0.5f ? 1 + roundToInt (gv ("k_sh_type")) : 0; lp.shAmount = gv ("k_sh_amount") / 100;
     return lp;
 }
 
@@ -1025,14 +1116,41 @@ void SamplerProcessor::handleMidi (const MidiMessage& m, const Program& prog, co
         }
 
         const int ksel = keysSelector();
+        // Ableton-style global settings: Retrigger, Voices, Zone Shift, Glide, Time and Time<Key, Pan, Spread
+        if (gv ("k_retrig") > 0.5f)
+            for (auto& v : voices) if (v.active() && v.pad() < 0 && v.note() == note && ! v.isChoking()) v.choke();      // the same key again: the old one stops
+        {
+            const int limit = voicesFor (roundToInt (gv ("k_voices")));
+            for (;;)
+            {
+                // notes sounding (each can have several voices: layers, Spread)
+                std::set<int> notes; const Voice* oldest = nullptr;
+                for (auto& v : voices)
+                    if (v.active() && v.pad() < 0 && ! v.isChoking()) { notes.insert (v.note()); if (oldest == nullptr || v.order() < oldest->order()) oldest = &v; }
+                if ((int) notes.size() < limit || oldest == nullptr) break;
+                const int gone = oldest->note();
+                for (auto& v : voices) if (v.active() && v.pad() < 0 && v.note() == gone) v.choke();
+            }
+        }
+        const int zoneNote = jlimit (0, 127, note + roundToInt (gv ("k_zshift")));      // Zone Shift: other zones, same pitch
+        bool otherKeyHeld = false;
+        for (int k = 0; k < 128; ++k) if (k != note && keyDown[(size_t) k]) otherKeyHeld = true;
+        const int glideMode = roundToInt (gv ("k_glide"));
+        const double glideSemis = lastKeysNote >= 0 && (glideMode == 1 || (glideMode == 2 && otherKeyHeld)) ? (double) (lastKeysNote - note) : 0.0;
+        lastKeysNote = note;
+        const double envScale = std::pow (8.0, gv ("k_time") / 100.0) * std::pow (2.0, -gv ("k_timekey") / 100.0 * (note - 60) / 12.0);
+        const float panRnd = gv ("k_panrnd") / 100.0f * (rng.nextFloat() * 2.0f - 1.0f) * 100.0f;
+        const float spread = gv ("k_spread") / 100.0f;
         for (auto& z : prog.zones)
         {
-            if (note < z.lokey || note > z.hikey || vel < z.lovel || vel > z.hivel || z.sample == nullptr) continue;
+            if (zoneNote < z.lokey || zoneNote > z.hikey || vel < z.lovel || vel > z.hivel || z.sample == nullptr) continue;
             if (ksel < z.selLo || ksel > z.selHi) continue;
             auto& s = *z.sample;
             VoiceStart st;
             st.sample = z.sample; st.note = note; st.zone = (int) (&z - prog.zones.data());
             st.velocity = vel / 127.0f;
+            st.envScale = envScale;
+            st.glideSemis = glideSemis; st.glideMs = gv ("k_glidetime");
             const int last = s.length() - 1;
             st.endFrame = (z.end < 0 || z.end > last) ? last : z.end;
             st.startFrame = jlimit (0.0, jmax (0.0, st.endFrame - 1), (double) z.offset);
@@ -1058,10 +1176,21 @@ void SamplerProcessor::handleMidi (const MidiMessage& m, const Program& prog, co
             float g = Decibels::decibelsToGain (z.volume, -144.0f) * (1 - vt + vt * fv * fv);
             if (z.xinHi > z.xinLo) g *= std::sqrt (jlimit (0.0f, 1.0f, (float) (vel - z.xinLo) / (float) (z.xinHi - z.xinLo)));
             if (z.xoutHi > z.xoutLo) g *= std::sqrt (1.0f - jlimit (0.0f, 1.0f, (float) (vel - z.xoutLo) / (float) (z.xoutHi - z.xoutLo)));
-            const float ang = (jlimit (-100.0f, 100.0f, z.pan) / 100.0f + 1.0f) * MathConstants<float>::pi * 0.25f;
+            const float ang = (jlimit (-100.0f, 100.0f, z.pan + gv ("k_pan") + panRnd) / 100.0f + 1.0f) * MathConstants<float>::pi * 0.25f;
             st.gainL = g * std::cos (ang) * MathConstants<float>::sqrt2;
             st.gainR = g * std::sin (ang) * MathConstants<float>::sqrt2;
-            freeVoice()->start (std::move (st), ++voiceCounter, kl);
+            if (spread > 0)
+            {
+                // Spread: two voices, detuned apart (up to +-25 cents) and spread left and right
+                VoiceStart a = st, b = st;
+                a.semis += spread * 0.25; b.semis -= spread * 0.25;
+                const float k = MathConstants<float>::sqrt2 * 0.5f;
+                a.gainL *= k * (1.0f + spread); a.gainR *= k * (1.0f - spread);
+                b.gainL *= k * (1.0f - spread); b.gainR *= k * (1.0f + spread);
+                freeVoice()->start (std::move (a), ++voiceCounter, kl);
+                freeVoice()->start (std::move (b), ++voiceCounter, kl);
+            }
+            else freeVoice()->start (std::move (st), ++voiceCounter, kl);
         }
     }
     else if (m.isNoteOff())
