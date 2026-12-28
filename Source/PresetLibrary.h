@@ -49,9 +49,24 @@ public:
 
     juce::File settingsFile() const { return props->getFile(); }
 
+    // Has the library been changed by someone else (EDP Sampler and EDP Drum Rack share it, and so do other
+    // instances) since we last wrote or asked? The first call only takes note.
+    bool changedElsewhere()
+    {
+        const auto t = props->getFile().getLastModificationTime();
+        if (lastSeen == juce::Time()) { lastSeen = t; return false; }
+        if (t == lastSeen) return false;
+        lastSeen = t;
+        return true;
+    }
+
     // small panel settings (view mode, closed folders)
     juce::String getSetting (const juce::String& key, const juce::String& fallback = {}) { props->reload(); return props->getValue (key, fallback); }
-    void setSetting (const juce::String& key, const juce::String& value) { props->reload(); props->setValue (key, value); props->saveIfNeeded(); }
+    void setSetting (const juce::String& key, const juce::String& value)
+    {
+        props->reload(); props->setValue (key, value); props->saveIfNeeded();
+        lastSeen = props->getFile().getLastModificationTime();
+    }
 
     // Files you load or save join the list.
     void addFile (const juce::File& f, int kind)
@@ -561,7 +576,9 @@ private:
     {
         if (auto xml = lib.createXml()) props->setValue ("library", xml.get());
         props->saveIfNeeded();
+        lastSeen = props->getFile().getLastModificationTime();      // our own change
     }
+    juce::Time lastSeen;
 
     std::unique_ptr<juce::PropertiesFile> props;
 };

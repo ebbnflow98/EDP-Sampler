@@ -224,7 +224,7 @@ public:
 
 // The Presets panel: every .sfz in the library for the current mode, with search.
 // Clicking a preset (or moving with the arrow keys) loads it.
-class PresetPanel : public juce::Component, private juce::ListBoxModel
+class PresetPanel : public juce::Component, private juce::ListBoxModel, private juce::Timer
 {
 public:
     std::function<void()> onRenamed;   // the editor updates the kit name when the loaded preset is renamed
@@ -336,6 +336,7 @@ public:
     {
         tagBar.colours = lib.tagColours();
         const int gen = ++scanGen;
+        ++scanCount;
         scanning = true;
         ++pending;
         updateTitle();
@@ -360,7 +361,20 @@ public:
         });
     }
 
+    // While the panel is open: the other plugin (or another instance) changed the library -> list it again
+    void visibilityChanged() override
+    {
+        if (isShowing()) { lib.changedElsewhere(); startTimer (1000); }
+        else stopTimer();
+    }
+    void timerCallback() override
+    {
+        if (isShowing() && ! isBusy() && lib.changedElsewhere()) refresh();
+    }
+    void checkForChanges() { if (! isBusy() && lib.changedElsewhere()) refresh(); }      // (for tests: no window on screen)
+
     bool isScanning() const { return scanning; }
+    int scanCount = 0;        // (for tests)
     juce::String titleText() const { return title.getText(); }
     bool isBusy() const { return pending > 0; }     // a scan or search whose result hasn't arrived yet
 
