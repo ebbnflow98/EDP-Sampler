@@ -74,6 +74,8 @@ The first configure downloads JUCE. The plugins are copied to `/Library/Audio/Pl
 
 EDP Sampler is free software under the GNU Affero General Public License v3 (or later), the licence under which JUCE can be used for free in open-source projects. See `LICENSE`.
 
+The interface font is [Inter](https://rsms.me/inter/) 4.1 by Rasmus Andersson, built into the plugins under the SIL Open Font License 1.1 (`Resources/Fonts/Inter-LICENSE.txt`).
+
 ## Code
 
 ```

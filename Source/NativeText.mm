@@ -14,6 +14,28 @@
  #define EDP_RELEASE(x) [x release]
 #endif
 
+#include <BinaryData.h>
+#import <CoreText/CoreText.h>
+
+// Inter (built in) for the Cocoa text fields too: registered with the system for this process, once
+static NSFont* interFont (CGFloat size)
+{
+    static bool registered = []
+    {
+        CFDataRef data = CFDataCreate (nullptr, (const UInt8*) BinaryData::InterRegular_ttf, BinaryData::InterRegular_ttfSize);
+        CGDataProviderRef provider = CGDataProviderCreateWithCFData (data);
+        CGFontRef font = CGFontCreateWithDataProvider (provider);
+        bool ok = font != nullptr && CTFontManagerRegisterGraphicsFont (font, nullptr);
+        if (font != nullptr) CGFontRelease (font);
+        CGDataProviderRelease (provider);
+        CFRelease (data);
+        return ok;
+    }();
+    juce::ignoreUnused (registered);
+    if (NSFont* f = [NSFont fontWithName: @"Inter" size: size]) return f;
+    return [NSFont systemFontOfSize: size];      // (if it couldn't be registered)
+}
+
 struct NativeTextBox::Impl
 {
     explicit Impl (NativeTextBox& o) : owner (o)
@@ -24,7 +46,7 @@ struct NativeTextBox::Impl
         [field setDrawsBackground: YES];
         [field setBackgroundColor: [NSColor colorWithCalibratedWhite: 0.08 alpha: 1.0]];
         [field setTextColor: [NSColor colorWithCalibratedWhite: 0.88 alpha: 1.0]];
-        [field setFont: [NSFont systemFontOfSize: 14]];
+        [field setFont: interFont (14)];
         [field setEditable: YES];
         [field setSelectable: YES];
         [field setFocusRingType: NSFocusRingTypeNone];

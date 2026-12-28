@@ -26,6 +26,9 @@ else()
     FetchContent_MakeAvailable(JUCE)
 endif()
 
+# The interface font, Inter (SIL Open Font License: Resources/Fonts/Inter-LICENSE.txt), built in
+juce_add_binary_data(EdpFonts SOURCES Resources/Fonts/Inter-Regular.ttf Resources/Fonts/Inter-Bold.ttf)
+
 # Two plugins from the same code: EDP Sampler (multisampled instruments) and EDP Drum Rack (128 pads).
 # EDP Sampler keeps the original plugin ID, so existing projects still find it.
 function(edp_add_plugin target name code kind categories)
@@ -71,6 +74,7 @@ function(edp_add_plugin target name code kind categories)
 
     target_link_libraries(${target}
         PRIVATE
+            EdpFonts
             juce::juce_audio_utils
             juce::juce_dsp
         PUBLIC

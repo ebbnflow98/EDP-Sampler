@@ -1,6 +1,7 @@
 #pragma once
 
 #include "PluginProcessor.h"
+#include <BinaryData.h>
 
 namespace Theme
 {
@@ -21,9 +22,16 @@ namespace Theme
         static const juce::uint32 c[] = { 0xff7fd3ff, 0xffffb454, 0xff9be07a, 0xffd59bff, 0xffff7f9e, 0xff6fe3d0, 0xfff2e36b, 0xff9fb0ff };
         return juce::Colour (c[(size_t) ((i % 8) + 8) % 8]);
     }
+    // Inter (built in), regular and bold
+    inline juce::Typeface::Ptr typeface (bool bold)
+    {
+        static juce::Typeface::Ptr regular = juce::Typeface::createSystemTypefaceFor (BinaryData::InterRegular_ttf, BinaryData::InterRegular_ttfSize);
+        static juce::Typeface::Ptr heavy   = juce::Typeface::createSystemTypefaceFor (BinaryData::InterBold_ttf, BinaryData::InterBold_ttfSize);
+        return bold ? heavy : regular;
+    }
     inline juce::Font font (float size, bool bold = false)
     {
-        return juce::Font (juce::FontOptions (size, bold ? juce::Font::bold : juce::Font::plain));
+        return juce::Font (juce::FontOptions (typeface (bold)).withHeight (size));
     }
 }
 
@@ -31,6 +39,14 @@ namespace Theme
 class SamplerLookAndFeel : public juce::LookAndFeel_V4
 {
 public:
+    // every font that doesn't name one (menus, buttons, labels, text boxes): Inter
+    juce::Typeface::Ptr getTypefaceForFont (const juce::Font& f) override
+    {
+        if (f.getTypefaceName() == juce::Font::getDefaultSansSerifFontName() || f.getTypefaceName() == "<Sans-Serif>")
+            return Theme::typeface (f.isBold());
+        return juce::LookAndFeel_V4::getTypefaceForFont (f);
+    }
+
     SamplerLookAndFeel()
     {
         using namespace juce;
