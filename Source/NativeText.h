@@ -23,3 +23,7 @@ private:
     struct Impl;
     std::unique_ptr<Impl> impl;
 };
+
+// Moves the window a component is in sideways by dx pixels (the host's window, for a plugin). Used so the
+// window can grow to the left. macOS only; elsewhere it does nothing (the window grows to the right).
+void moveWindowBy (juce::Component& c, int dx);

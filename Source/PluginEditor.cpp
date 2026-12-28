@@ -13,7 +13,8 @@ SamplerEditor::SamplerEditor (SamplerProcessor& p)
         g.fillAll (Theme::bg);
         g.setColour (Theme::text);
         g.setFont (Theme::font (17, true));
-        g.drawText (proc.kind == SamplerProcessor::drum ? "EDP DRUM RACK" : "EDP SAMPLER", 20, 14, 200, 28, Justification::centredLeft);
+        g.drawText (proc.kind == SamplerProcessor::drum ? "EDP DRUM RACK" : "EDP SAMPLER", (presetsOpen ? presetsW : 0) + 20, 14, 200, 28, Justification::centredLeft);
+        if (presetsOpen) { g.setColour (Theme::line); g.drawVerticalLine (presetsW - 2, 14.0f, (float) content.getHeight() - 14); }
     };
     content.onResize = [this] { layoutContent(); };
     scale = jlimit (0.6f, 2.0f, p.uiScale);
@@ -238,6 +239,13 @@ void SamplerEditor::showPresets (bool show)
     presetsBtn.setToggleState (show, dontSendNotification);
     if (show) presets.refresh();
     presets.setVisible (show);
+    if (show != presetsOpen)
+    {
+        // the window grows to the left: wider by the list, and moved left as much, so the pads stay put
+        presetsOpen = show;
+        setBaseSize (pageW, baseH);
+        moveWindowBy (*this, roundToInt ((show ? -presetsW : presetsW) * scale));
+    }
     presets.toFront (false);
     if (show && presets.search.isShowing()) presets.search.grabKeyboardFocus();
 }
@@ -329,6 +337,8 @@ void SamplerEditor::paint (Graphics& g)
 
 void SamplerEditor::setBaseSize (int w, int h)
 {
+    pageW = w;
+    w += presetsOpen ? presetsW : 0;          // the preset list, when open, to the left of everything
     baseW = w; baseH = h;
     content.setSize (w, h);
     if (auto* c = getConstrainer())
@@ -346,7 +356,7 @@ void SamplerEditor::setScale (float s)
 {
     scale = jlimit (0.6f, 2.0f, s);
     proc.uiScale = scale;
-    setBaseSize (baseW, baseH);
+    setBaseSize (pageW, baseH);
 }
 
 void SamplerEditor::resized()
@@ -363,7 +373,10 @@ void SamplerEditor::resized()
 
 void SamplerEditor::layoutContent()
 {
-    auto top = content.getLocalBounds().reduced (16, 0).removeFromTop (56).withTrimmedTop (14).withTrimmedBottom (12);
+    // with the preset list open, it takes the left; everything else moves right by as much
+    const auto all = content.getLocalBounds();
+    const auto main = all.withTrimmedLeft (presetsOpen ? presetsW : 0);
+    auto top = main.reduced (16, 0).removeFromTop (56).withTrimmedTop (14).withTrimmedBottom (12);
     top.removeFromLeft (proc.fixedMode() ? 150 : 130);
     if (! proc.fixedMode())
     {
@@ -383,10 +396,10 @@ void SamplerEditor::layoutContent()
     saveBtn.setBounds (top.removeFromRight (84)); top.removeFromRight (6);
     loadBtn.setBounds (top.removeFromRight (84)); top.removeFromRight (12);
     if (updateBtn.isVisible()) { updateBtn.setBounds (top.removeFromRight (150)); top.removeFromRight (10); }
-    versionBtn.setBounds (16, 40, 70, 16);
+    versionBtn.setBounds (main.getX() + 16, 40, 70, 16);
     kitName.setBounds (top);
 
-    auto line = content.getLocalBounds().reduced (16, 0).withTrimmedTop (56).removeFromTop (28);
+    auto line = main.reduced (16, 0).withTrimmedTop (56).removeFromTop (28);
     if (locateBtn.isVisible())
     {
         searchBtn.setBounds (line.removeFromRight (124).withSizeKeepingCentre (124, 26)); line.removeFromRight (6);
@@ -394,10 +407,10 @@ void SamplerEditor::layoutContent()
     }
     status.setBounds (line);
 
-    auto page = content.getLocalBounds().withTrimmedTop (92).withTrimmedBottom (14);
+    auto page = main.withTrimmedTop (92).withTrimmedBottom (14);
     drumPage.setBounds (page);
     keysPage.setBounds (page);
-    presets.setBounds (0, 92, 400, content.getHeight() - 92);
+    presets.setBounds (all.withWidth (presetsW).withTrimmedLeft (8).withTrimmedRight (4).reduced (0, 14));
 }
 
 // The update button follows the shared update state (one check per run of REAPER, whichever window asked).

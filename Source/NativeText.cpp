@@ -28,4 +28,6 @@ void NativeTextBox::attemptFocus (int)             { if (impl->ed.isShowing()) i
 void NativeTextBox::resized()                      { impl->ed.setBounds (getLocalBounds()); }
 juce::TextEditor* NativeTextBox::fallbackEditor()  { return &impl->ed; }
 
+void moveWindowBy (juce::Component&, int) {}
+
 #endif

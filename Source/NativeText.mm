@@ -100,4 +100,23 @@ void NativeTextBox::attemptFocus (int triesLeft)
 void NativeTextBox::resized()                     { impl->view.setBounds (getLocalBounds()); }
 juce::TextEditor* NativeTextBox::fallbackEditor() { return nullptr; }
 
+void moveWindowBy (juce::Component& c, int dx)
+{
+    // the NSWindow the component's view is in (REAPER's FX window, or our own in the standalone app),
+    // kept on the screen it's on
+    auto* peer = c.getPeer();
+    if (peer == nullptr || dx == 0) return;
+    NSView* view = (NSView*) peer->getNativeHandle();
+    NSWindow* win = [view window];
+    if (win == nil) return;
+    NSRect f = [win frame];
+    f.origin.x += dx;
+    if (NSScreen* s = [win screen])
+    {
+        const NSRect vis = [s visibleFrame];
+        f.origin.x = std::max (vis.origin.x, std::min (f.origin.x, vis.origin.x + vis.size.width - f.size.width));
+    }
+    [win setFrameOrigin: f.origin];
+}
+
 #endif

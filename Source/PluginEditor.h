@@ -55,6 +55,11 @@ public:
 private:
     void layoutContent();
     int baseW = 1160, baseH = keysHeight;
+    int pageW = 1160;                         // the width at 100% without the preset list
+    bool presetsOpen = false;
+public:
+    static constexpr int presetsW = 412;      // the preset list's width at 100% (with its margins)
+private:
 public:
     static constexpr int keysHeight = 810;     // the Sampler window at 100% (with the zone map; 640 for the Drum Rack)
 private:
