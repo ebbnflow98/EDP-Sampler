@@ -679,12 +679,12 @@ public:
         };
         wave.setBounds (z.removeFromTop (96).reduced (3, 0));
         row ({ &fLo, &fHi, &bLoVel, &bHiVel,  &fXin, &fXout, &fSel});
-        row ({ &revB, &bVol, &bOfs, &susModes, &bLs,  &bLe, &bLoopDet });
+        row ({ &revB, nullptr, nullptr, nullptr, &bVol, &bOfs, &susModes, &bLs,  &bLe, &bXf, &bLoopDet });
         
         z.removeFromTop (6);
         
-        row ({ &bTune, &bPan, &bEnd, &relModes, &bRel, &bRelXf, &bRelDet, &bXf });     // Start and End join the loop points
-        row ({ &bRoot, &snapF, &oneShotF, nullptr, nullptr, nullptr });     // loop modes, as in Ableton's Sampler: 3 + 1 + 2 empty = sixths
+        row ({ &snapF, &bRoot, &bTune, &bPan, &bEnd, &relModes, &bRel, nullptr, &bRelXf, &bRelDet});     // Start and End join the loop points
+        row ({ &oneShotF, nullptr, nullptr });     // loop modes, as in Ableton's Sampler: 3 + 1 + 2 empty = sixths
 //        row ({  });                  // 4 + 1 + 1 empty
 //        {
 //            // the same playback settings as a drum pad: Start, End, Loop, Loop start, Loop end, Crossfade
