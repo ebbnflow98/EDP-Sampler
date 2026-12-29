@@ -107,6 +107,7 @@ public:
     // drum pads
     bool loadPad (int pad, const juce::File&);          // replaces everything on the pad with this one sample
     void clearPad (int pad);
+    void setPadLabel (int pad, const juce::String& label);   // empty: back to the sample's name
     // layers of a pad (each change swaps in a new program)
     int addLayers (int pad, const juce::Array<juce::File>&);   // returns how many were added
     void setLayer (int pad, int index, const Layer&);

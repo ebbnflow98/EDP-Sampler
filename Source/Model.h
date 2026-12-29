@@ -80,6 +80,15 @@ struct PadSlot
     enum Cycle { together = 0, roundRobin = 1, random = 2 };   // when several layers match
     std::vector<Layer> layers;
     int cycle = together;
+    juce::String label;           // a name you gave the pad; empty: its sample's name
+
+    // what the pad shows: its own name, or its (first) sample's
+    juce::String displayName() const { return label.isNotEmpty() ? label : name(); }
+    // a name that can go in an SFZ file: one line, no "=" or "//" (they'd end it)
+    static juce::String cleanLabel (const juce::String& s)
+    {
+        return s.replaceCharacters ("=\r\n\t", "    ").replace ("//", "/").trim().substring (0, 64);
+    }
 
     bool empty() const        { return layers.empty(); }
     bool hasSample() const    { for (auto& l : layers) if (l.sample != nullptr) return true; return false; }

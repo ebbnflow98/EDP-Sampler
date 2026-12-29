@@ -1,6 +1,7 @@
 #pragma once
 
 #include "UI.h"
+#include "PresetPanel.h"      // (NamePrompt)
 
 // One pad of the 4x4 view. Which MIDI note it shows changes as the view scrolls.
 class PadComponent : public juce::Component, public juce::FileDragAndDropTarget
@@ -45,7 +46,7 @@ public:
             }
             g.setColour (has ? Theme::text : Theme::dim.withAlpha (0.6f));
             g.setFont (Theme::font (13, has));
-            g.drawFittedText (has ? slot.name() : String ("Drop sample"), in, Justification::centred, 3);
+            g.drawFittedText (has ? slot.displayName() : String ("Drop sample"), in, Justification::centred, 3);
         }
     }
 
@@ -56,6 +57,10 @@ public:
         {
             juce::PopupMenu m;
             const bool has = ! proc.getProgram()->pads[(size_t) note].empty();
+            const auto& slot = proc.getProgram()->pads[(size_t) note];
+            m.addItem (4, "Rename pad...", has);
+            if (slot.label.isNotEmpty()) m.addItem (5, "Use the sample's name");
+            m.addSeparator();
             m.addItem (2, "Edit layers...", has);
             m.addItem (3, "Add layers...");
             m.addSeparator();
@@ -66,6 +71,8 @@ public:
                                  if (safe == nullptr) return;
                                  if (r == 1) safe->proc.clearPad (n);
                                  if ((r == 2 || r == 3) && safe->onLayers) safe->onLayers (n, r == 3);
+                                 if (r == 4 && safe->onRename) safe->onRename (n);
+                                 if (r == 5) { safe->proc.setPadLabel (n, {}); if (safe->onRenamed) safe->onRenamed(); }
                              });
             return;
         }
@@ -99,6 +106,8 @@ public:
     }
 
     std::function<void (int note, bool addNow)> onLayers;     // open the Layers panel (and the file chooser)
+    std::function<void (int note)> onRename;                  // "Rename pad..."
+    std::function<void()> onRenamed;
 
     void setSelected (bool s) { if (s != selected) { selected = s; repaint(); } }
     void tick (float hit)
@@ -730,6 +739,8 @@ public:
         {
             auto* pc = pads.add (new PadComponent (proc, [this] (int n) { select (n); }));
             pc->onLayers = [this] (int n, bool addNow) { select (n); showLayers (true); if (addNow) layers.chooseFiles(); };
+            pc->onRename = [this] (int n) { renamePad (n); };
+            pc->onRenamed = [this] { syncControls(); };
             addAndMakeVisible (pc);
         }
         addAndMakeVisible (strip);
@@ -856,6 +867,21 @@ public:
         strip.repaint();
     }
 
+    // Rename pad...: a name to show instead of the sample's (spaces and all; empty keeps the old one)
+    void renamePad (int n)
+    {
+        select (n);
+        const auto& slot = proc.getProgram()->pads[(size_t) n];
+        auto* top = getParentComponent() != nullptr ? getParentComponent() : this;    // scaled with the plugin
+        namePrompt = std::make_unique<NamePrompt> ("Name " + Notes::name (n), slot.displayName(),
+                                                   [this, n] (const juce::String& t) { proc.setPadLabel (n, t); syncControls(); });
+        namePrompt->onClosed = [safe = juce::Component::SafePointer<DrumPage> (this)] { if (safe != nullptr) safe->namePrompt.reset(); };
+        top->addAndMakeVisible (*namePrompt);
+        namePrompt->setBounds (top->getLocalBounds());
+        namePrompt->box.focus();
+    }
+    std::unique_ptr<NamePrompt> namePrompt;
+
     void select (int note)
     {
         proc.selectedPad = juce::jlimit (0, SamplerProcessor::numPads - 1, note);
@@ -877,6 +903,7 @@ public:
         wave.missingPath = shown != nullptr && shown->missing() ? shown->path : juce::String();
         juce::String name = shown == nullptr ? juce::String ("Empty") : shown->name() + (shown->missing() ? "  (missing)" : "");
         if (slot.layers.size() > 1) name << "  (layer " << (li + 1) << " of " << (int) slot.layers.size() << ")";
+        if (slot.label.isNotEmpty()) name = slot.label + "  (" + name + ")";      // its own name, then the sample's
         title.setText (Notes::name (proc.selectedPad) + "  -  " + name, juce::dontSendNotification);
         title.setColour (juce::Label::textColourId, shown != nullptr && shown->missing() ? Theme::missing : Theme::text);
         layersBtn.setButtonText (slot.layers.size() > 1 ? "Layers (" + juce::String ((int) slot.layers.size()) + ")" : juce::String ("Layers"));

@@ -585,6 +585,14 @@ std::vector<int> SamplerProcessor::playingLayers (int pad, int velocity) const
     return out;
 }
 
+void SamplerProcessor::setPadLabel (int pad, const String& label)
+{
+    if (pad < 0 || pad >= numPads) return;
+    auto p = getProgram()->copy();
+    p->pads[(size_t) pad].label = PadSlot::cleanLabel (label);
+    swapProgram (p);
+}
+
 void SamplerProcessor::clearPad (int pad)
 {
     if (pad < 0 || pad >= numPads) return;
@@ -795,6 +803,7 @@ String SamplerProcessor::loadSfz (const File& f)
             auto& slot = p->pads[(size_t) i];
             slot.cycle = d.cycle;
             slot.layers = d.layers;
+            slot.label = d.label;
             for (auto& l : slot.layers)
             {
                 l.sample = loadSample (File (l.path));
@@ -1457,6 +1466,7 @@ void SamplerProcessor::getStateInformation (MemoryBlock& dest)
         ValueTree pad ("PAD", { { "note", n }, { "path", slot.path() } });   // path: the first layer, for older versions
         if (custom) pad.setProperty ("values", vals.joinIntoString (" "), nullptr);
         if (slot.cycle != PadSlot::together) pad.setProperty ("cycle", slot.cycle, nullptr);
+        if (slot.label.isNotEmpty()) pad.setProperty ("label", slot.label, nullptr);
         for (auto& l : slot.layers)
             pad.appendChild (ValueTree ("LAYER", { { "path", l.path }, { "sl", l.selLo }, { "sh", l.selHi }, { "vl", l.velLo }, { "vh", l.velHi },
                                                    { "vol", l.volume }, { "tune", l.tune } }), nullptr);
@@ -1513,6 +1523,7 @@ void SamplerProcessor::setStateInformation (const void* data, int size)
             if (n < 0 || n >= numPads) continue;
             auto& slot = p->pads[(size_t) n];
             slot.cycle = jlimit (0, 2, (int) c.getProperty ("cycle", 0));
+            slot.label = c.getProperty ("label").toString();
             for (auto lc : c)
                 if (lc.hasType ("LAYER"))
                 {

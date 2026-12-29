@@ -151,7 +151,8 @@ namespace Sfz
                 }
                 const int next = t + 1 < toks.size() ? toks[t + 1].start : n;
                 auto val = line.substring (tk.end, next);
-                const bool isFile = tk.name == "sample" || tk.name == "default_path";
+                // file paths, and names (SFZ v2's *_label opcodes) can have spaces: up to the next opcode
+                const bool isFile = tk.name == "sample" || tk.name == "default_path" || tk.name.endsWith ("_label");
                 val = isFile ? val.trim() : val.trim().upToFirstOccurrenceOf (" ", false, false).upToFirstOccurrenceOf ("\t", false, false);
 
                 if (tk.name == "default_path") { defaultPath = val.replace ("\\", "/"); continue; }
@@ -393,6 +394,7 @@ namespace Sfz
         std::vector<Mapping> maps;
         std::vector<Layer> layers;      // paths and ranges (samples not loaded)
         int cycle = PadSlot::together;
+        juce::String label;             // the pad's name (region_label), if it has one
     };
 
     constexpr int numSettings = 25;   // PadParams values (settingNames order)
@@ -480,6 +482,7 @@ namespace Sfz
             {
                 auto& d = *out[(size_t) pad];
                 if (d.layers.size() >= 64) { ++skipped; continue; }
+                if (d.label.isEmpty()) d.label = PadSlot::cleanLabel (r.str ("region_label"));
                 layer.volume = r.has ("edp_lvol") ? (float) r.num ("edp_lvol", 0) : (float) juce::jlimit (-60.0, 24.0, regionDb (r) - padDb[(size_t) pad]);
                 layer.tune = r.has ("edp_ltune") ? (float) r.num ("edp_ltune", 0) : (float) juce::jlimit (-48.0, 48.0, (regionCents (r, k) - padCents[(size_t) pad]) / 100);
                 d.layers.push_back (layer);
@@ -520,6 +523,7 @@ namespace Sfz
             if (r.has ("loop_start")) d.loopStart = (int) r.num ("loop_start", 0);
             if (r.has ("loop_end")) d.loopEnd = (int) r.num ("loop_end", -1);
             d.group = r.num ("group", 0); d.offBy = r.num ("off_by", 0);
+            d.label = PadSlot::cleanLabel (r.str ("region_label"));         // SFZ v2: a name for the region; ours: the pad's
             d.layers.push_back (layer);
             const auto lm = r.str ("edp_layers");
             if (lm == "round_robin") d.cycle = PadSlot::roundRobin;
@@ -604,7 +608,7 @@ namespace Sfz
         L.add ("// Layers: locc/hicc = the layer's Selector range (on the CC that drives the pad's Selector, CC 102 if none), lovel/hivel = velocity.");
         L.add ("// edp_* opcodes are read only by EDP Drum Rack: edp_mapN = a MIDI controller mapping (setting:source:channel:min:max),");
         L.add ("// edp_sel = the pad's Selector, edp_layers = how matching layers play, edp_lvol / edp_ltune = a layer's own volume / tune,");
-        L.add ("// edp_scratch / edp_pos = the pad's Scratch mode and Position.");
+        L.add ("// edp_scratch / edp_pos = the pad's Scratch mode and Position. region_label = the pad's name.");
         L.add ("");
         for (int p = 0; p < Program::numPads; ++p)
         {
@@ -636,6 +640,7 @@ namespace Sfz
                 juce::StringArray o;
                 o.add ("<region> sample=" + refFor (mapPath (layer.path), dir));
                 o.add ("key=" + juce::String (p));
+                if (slot.label.isNotEmpty()) o.add ("region_label=" + PadSlot::cleanLabel (slot.label));
                 if (P.volume <= -59.9f) o.add ("volume=-144");
                 else if (P.volume + layer.volume != 0) o.add ("volume=" + num (P.volume + layer.volume));
                 if (P.pan != 0) o.add ("pan=" + num (P.pan * 100));
