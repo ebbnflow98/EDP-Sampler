@@ -94,11 +94,27 @@ public:
         save (lib);
     }
 
+    // Takes a folder out of the library, with every preset in it (or in its subfolders) that was added on its
+    // own or by loading it, unless another folder still in the library has it. Their tags and kit/instrument
+    // choices are kept, so adding the folder again brings them back.
     void removeFolder (const juce::File& dir)
     {
         auto lib = load();
         for (int i = lib.getNumChildren(); --i >= 0;)
             if (lib.getChild (i).hasType ("FOLDER") && lib.getChild (i)["path"].toString() == dir.getFullPathName()) lib.removeChild (i, nullptr);
+        juce::Array<juce::File> others;
+        for (auto c : lib) if (c.hasType ("FOLDER")) others.add (juce::File (c["path"].toString()));
+        auto inside = [] (const juce::File& f, const juce::File& d) { return f.isAChildOf (d); };
+        for (int i = lib.getNumChildren(); --i >= 0;)
+        {
+            auto c = lib.getChild (i);
+            if (! c.hasType ("FILE")) continue;
+            const juce::File f (c["path"].toString());
+            if (! inside (f, dir)) continue;
+            bool kept = false;
+            for (auto& o : others) kept |= inside (f, o);
+            if (! kept) lib.removeChild (i, nullptr);
+        }
         save (lib);
     }
 
