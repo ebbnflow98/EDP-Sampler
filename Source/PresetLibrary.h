@@ -127,22 +127,27 @@ public:
     // which is what's used for files that can't be written to.
     static constexpr const char* tagMarker = "// edp_tags:";
 
-    // The tags in a preset's text; false if it has no tag line.
+    // The tags in a preset's text; false if it has no tag line. (One pass over the text: presets can be big.)
     static bool readTagLine (const juce::String& text, juce::StringArray& out)
     {
         out.clear();
+        if (! text.contains (tagMarker)) return false;
+        const auto s = text.toStdString();
+        const std::string marker (tagMarker);
         bool found = false;
-        int pos = 0;
-        while (pos < text.length())
+        for (size_t pos = 0; pos < s.size();)
         {
-            const int end = text.indexOfChar (pos, '\n');
-            const int next = end < 0 ? text.length() : end + 1;
-            auto line = text.substring (pos, next).trim();
-            pos = next;
-            if (! line.startsWith (tagMarker)) continue;
-            found = true;
-            for (auto& t : juce::StringArray::fromTokens (line.substring ((int) strlen (tagMarker)), ",", ""))
-                if (auto c = cleanTag (t); c.isNotEmpty() && ! out.contains (c, true)) out.add (c);
+            size_t end = s.find ('\n', pos);
+            if (end == std::string::npos) end = s.size();
+            size_t a = s.find_first_not_of (" \t", pos);
+            if (a < end && s.compare (a, marker.size(), marker) == 0)
+            {
+                found = true;
+                const auto rest = juce::String::fromUTF8 (s.data() + a + marker.size(), (int) (end - a - marker.size()));
+                for (auto& t : juce::StringArray::fromTokens (rest, ",", ""))
+                    if (auto c = cleanTag (t); c.isNotEmpty() && ! out.contains (c, true)) out.add (c);
+            }
+            pos = end + 1;
         }
         return found;
     }
@@ -150,19 +155,27 @@ public:
     // The text with its tag line replaced (or taken out, with no tags). Line endings are kept as they are.
     static juce::String withTagLine (const juce::String& text, const juce::StringArray& tags)
     {
-        const juce::String nl = text.contains ("\r\n") ? "\r\n" : "\n";
-        juce::String out;
-        int pos = 0;
-        while (pos < text.length())
+        juce::String out = text;
+        if (text.contains (tagMarker))
         {
-            const int end = text.indexOfChar (pos, '\n');
-            const int next = end < 0 ? text.length() : end + 1;
-            auto line = text.substring (pos, next);
-            if (! line.trim().startsWith (tagMarker)) out << line;
-            pos = next;
+            const auto s = text.toStdString();
+            const std::string marker (tagMarker);
+            std::string kept;
+            kept.reserve (s.size());
+            for (size_t pos = 0; pos < s.size();)
+            {
+                size_t end = s.find ('\n', pos);
+                const size_t next = end == std::string::npos ? s.size() : end + 1;
+                if (end == std::string::npos) end = s.size();
+                size_t a = s.find_first_not_of (" \t", pos);
+                if (! (a < end && s.compare (a, marker.size(), marker) == 0)) kept.append (s, pos, next - pos);
+                pos = next;
+            }
+            out = juce::String::fromUTF8 (kept.data(), (int) kept.size());
         }
-        if (! tags.isEmpty()) out = juce::String (tagMarker) + " " + tags.joinIntoString (", ") + nl + out;
-        return out;
+        if (tags.isEmpty()) return out;
+        const juce::String nl = text.contains ("\r\n") ? "\r\n" : "\n";
+        return juce::String (tagMarker) + " " + tags.joinIntoString (", ") + nl + out;
     }
 
     // Writes the tags into the preset. False if it couldn't (missing or read-only); the library's copy still has them.
@@ -384,11 +397,16 @@ public:
     static std::vector<Entry> scan (const juce::ValueTree& lib, std::vector<KindUpdate>& kindUpdates, const std::atomic<bool>* cancel = nullptr)
     {
         std::map<juce::String, std::pair<juce::String, int>> kinds;   // path -> (mtime, kind)
+        std::set<juce::String> tagsRead;                              // files whose tag line has been read at that mtime
         std::map<juce::String, int> setKinds;                         // path -> kind chosen by hand
         std::map<juce::String, juce::StringArray> tags;
         for (auto c : lib)
         {
-            if (c.hasType ("KIND") && (int) c.getProperty ("v", 1) == detectVersion) kinds[c["path"].toString()] = { c["mt"].toString(), (int) c["kind"] };
+            if (c.hasType ("KIND") && (int) c.getProperty ("v", 1) == detectVersion)
+            {
+                kinds[c["path"].toString()] = { c["mt"].toString(), (int) c["kind"] };
+                if ((bool) c.getProperty ("t", false)) tagsRead.insert (c["path"].toString());
+            }
             else if (c.hasType ("SETKIND")) setKinds[c["path"].toString()] = (int) c["kind"];
             else if (c.hasType ("TAGS")) tags[c["path"].toString()] = juce::StringArray::fromTokens (c["tags"].toString(), ",", "");
         }
@@ -396,11 +414,15 @@ public:
         {
             const auto path = f.getFullPathName();
             const auto mt = juce::String (f.getLastModificationTime().toMilliseconds());
-            if (auto it = kinds.find (path); it != kinds.end() && it->second.first == mt) return it->second.second;
-            // new or changed since it was last read: work out its kind, and read its tags
+            auto known = kinds.find (path);
+            const bool same = known != kinds.end() && known->second.first == mt;
+            if (same && tagsRead.count (path)) return known->second.second;
+            // new or changed since it was last read: work out its kind (unless only its tags haven't been read yet,
+            // as after updating to tags in files, which is quick), and read its tags
             const auto text = f.loadFileAsString();
-            const int k = detectKindIn (text, f);
+            const int k = same ? known->second.second : detectKindIn (text, f);
             KindUpdate u { path, mt, k };
+            tagsRead.insert (path);
             u.hasTagLine = readTagLine (text, u.tags);
             if (u.hasTagLine)
             {
@@ -443,6 +465,7 @@ public:
                 auto f = it.getFile();
                 const auto n = f.getFileName();
                 if (n.startsWith (".") || ! (n.endsWithIgnoreCase (".sfz") || n.endsWithIgnoreCase (".sfz.txt"))) continue;
+                if (stop()) return {};          // reading presets can be slow: stop promptly when the window closes
                 if (++seen > 20000) break;
                 auto& e = byPath[f.getFullPathName()];
                 if (e.file == juce::File()) { e.file = f; e.inFolder = true; }
@@ -498,10 +521,10 @@ public:
                 if (! u.tags.isEmpty()) lib.appendChild (juce::ValueTree ("TAGS", { { "path", u.path }, { "tags", u.tags.joinIntoString (",") } }), nullptr);
             }
             auto it = nodes.find (u.path);
-            if (it != nodes.end()) { it->second.setProperty ("mt", u.mt, nullptr); it->second.setProperty ("kind", u.kind, nullptr); it->second.setProperty ("v", detectVersion, nullptr); }
+            if (it != nodes.end()) { it->second.setProperty ("mt", u.mt, nullptr); it->second.setProperty ("kind", u.kind, nullptr); it->second.setProperty ("v", detectVersion, nullptr); it->second.setProperty ("t", true, nullptr); }
             else
             {
-                juce::ValueTree k ("KIND", { { "path", u.path }, { "mt", u.mt }, { "kind", u.kind }, { "v", detectVersion } });
+                juce::ValueTree k ("KIND", { { "path", u.path }, { "mt", u.mt }, { "kind", u.kind }, { "v", detectVersion }, { "t", true } });
                 lib.appendChild (k, nullptr);
                 nodes[u.path] = k;
             }
@@ -528,7 +551,7 @@ public:
 
     // Is this .sfz a drum kit (one sample per key) or a keys instrument? Files EDP saved say which; others are judged
     // by most of their samples, so a kit with a looped pad or a pad over a few keys is still a kit.
-    static constexpr int detectVersion = 3;     // bump when detectKind changes, so remembered answers are worked out again
+    static constexpr int detectVersion = 2;     // bump when detectKind changes, so remembered answers are worked out again
     static int detectKind (const juce::File& f) { return detectKindIn (f.loadFileAsString(), f); }
     static int detectKindIn (juce::String text, const juce::File& f)
     {
