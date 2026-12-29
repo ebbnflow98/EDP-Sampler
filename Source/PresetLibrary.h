@@ -122,6 +122,81 @@ public:
     // Tags: kept here, by file, so your .sfz files aren't changed.
     static juce::String cleanTag (juce::String t) { return t.removeCharacters (",\n\r\t").trim().substring (0, 40); }
 
+    // Tags are also written into the preset itself, as a comment line at the top ("// edp_tags: Loud, 909"), so they
+    // go with the file when it's moved, copied or shared. SFZ players skip comment lines. The library keeps a copy,
+    // which is what's used for files that can't be written to.
+    static constexpr const char* tagMarker = "// edp_tags:";
+
+    // The tags in a preset's text; false if it has no tag line.
+    static bool readTagLine (const juce::String& text, juce::StringArray& out)
+    {
+        out.clear();
+        bool found = false;
+        int pos = 0;
+        while (pos < text.length())
+        {
+            const int end = text.indexOfChar (pos, '\n');
+            const int next = end < 0 ? text.length() : end + 1;
+            auto line = text.substring (pos, next).trim();
+            pos = next;
+            if (! line.startsWith (tagMarker)) continue;
+            found = true;
+            for (auto& t : juce::StringArray::fromTokens (line.substring ((int) strlen (tagMarker)), ",", ""))
+                if (auto c = cleanTag (t); c.isNotEmpty() && ! out.contains (c, true)) out.add (c);
+        }
+        return found;
+    }
+
+    // The text with its tag line replaced (or taken out, with no tags). Line endings are kept as they are.
+    static juce::String withTagLine (const juce::String& text, const juce::StringArray& tags)
+    {
+        const juce::String nl = text.contains ("\r\n") ? "\r\n" : "\n";
+        juce::String out;
+        int pos = 0;
+        while (pos < text.length())
+        {
+            const int end = text.indexOfChar (pos, '\n');
+            const int next = end < 0 ? text.length() : end + 1;
+            auto line = text.substring (pos, next);
+            if (! line.trim().startsWith (tagMarker)) out << line;
+            pos = next;
+        }
+        if (! tags.isEmpty()) out = juce::String (tagMarker) + " " + tags.joinIntoString (", ") + nl + out;
+        return out;
+    }
+
+    // Writes the tags into the preset. False if it couldn't (missing or read-only); the library's copy still has them.
+    static bool writeTagLine (const juce::File& f, const juce::StringArray& tags)
+    {
+        if (! f.existsAsFile()) return false;
+        const auto text = f.loadFileAsString();
+        juce::StringArray have;
+        const bool had = readTagLine (text, have);
+        if (had ? have.joinIntoString (",") == tags.joinIntoString (",") : tags.isEmpty()) return true;
+        if (! f.hasWriteAccess()) return false;
+        return f.replaceWithText (withTagLine (text, tags), false, false, nullptr);
+    }
+
+    // Writes a batch of presets' tags into their files (path -> tags). What's remembered about each file is
+    // brought up to date with its new modification time, so the next scan doesn't read them all again.
+    void writeTagLines (const std::map<juce::String, juce::StringArray>& changed)
+    {
+        std::map<juce::String, juce::String> newTimes;
+        for (auto& [path, tags] : changed)
+        {
+            const juce::File f (path);
+            const auto before = f.getLastModificationTime();
+            if (writeTagLine (f, tags) && f.getLastModificationTime() != before)
+                newTimes[path] = juce::String (f.getLastModificationTime().toMilliseconds());
+        }
+        if (newTimes.empty()) return;
+        auto lib = load();
+        for (auto c : lib)
+            if (c.hasType ("KIND"))
+                if (auto it = newTimes.find (c["path"].toString()); it != newTimes.end()) c.setProperty ("mt", it->second, nullptr);
+        save (lib);
+    }
+
     // Tag colours. Each tag gets one from this palette automatically (the same name always gets the same colour);
     // picking one by hand is remembered.
     struct Swatch { const char* name; juce::uint32 argb; };
@@ -185,6 +260,7 @@ public:
         if (! clean.isEmpty())
             lib.appendChild (juce::ValueTree ("TAGS", { { "path", f.getFullPathName() }, { "tags", clean.joinIntoString (",") } }), nullptr);
         save (lib);
+        writeTagLines ({ { f.getFullPathName(), clean } });
     }
 
     // Adds (or removes) a tag on many presets at once; with an empty tag and add == false, removes all their tags.
@@ -193,6 +269,7 @@ public:
         const auto t = cleanTag (tag);
         auto lib = load();
         std::map<juce::String, juce::ValueTree> nodes;
+        std::map<juce::String, juce::StringArray> changed;
         for (auto c : lib) if (c.hasType ("TAGS")) nodes[c["path"].toString()] = c;
         for (auto& f : files)
         {
@@ -213,8 +290,10 @@ public:
                 lib.appendChild (n, nullptr);
                 nodes[path] = n;
             }
+            changed[path] = tags;
         }
         save (lib);
+        writeTagLines (changed);
     }
 
     void toggleTag (const juce::File& f, const juce::String& tag)
@@ -250,21 +329,25 @@ public:
                 c.setProperty ("tag", clean, nullptr);
                 break;
             }
+        std::map<juce::String, juce::StringArray> changed;
         for (int i = lib.getNumChildren(); --i >= 0;)
         {
             auto c = lib.getChild (i);
             if (! c.hasType ("TAGS")) continue;
             auto t = juce::StringArray::fromTokens (c["tags"].toString(), ",", "");
+            if (! t.contains (from, true)) continue;
             juce::StringArray next;
             for (auto& x : t)
             {
                 auto y = x.equalsIgnoreCase (from) ? clean : x;
                 if (y.isNotEmpty() && ! next.contains (y, true)) next.add (y);
             }
+            changed[c["path"].toString()] = next;
             if (next.isEmpty()) lib.removeChild (i, nullptr);
             else c.setProperty ("tags", next.joinIntoString (","), nullptr);
         }
         save (lib);
+        writeTagLines (changed);
     }
 
     juce::Array<juce::File> folders()
@@ -293,7 +376,8 @@ public:
     juce::ValueTree snapshot() { return load(); }
 
     // A kit-or-instrument result worked out during a scan, to remember (by file and modification time).
-    struct KindUpdate { juce::String path, mt; int kind = unknown; };
+    // Also the tags found in its tag line, if it has one (they replace the library's copy).
+    struct KindUpdate { juce::String path, mt; int kind = unknown; bool hasTagLine = false; juce::StringArray tags; };
 
     // Every preset: listed files and the .sfz files in watched folders (all subfolders), with kinds and tags.
     // Only touches its arguments, so it can run on a background thread; `cancel` stops it early.
@@ -313,9 +397,22 @@ public:
             const auto path = f.getFullPathName();
             const auto mt = juce::String (f.getLastModificationTime().toMilliseconds());
             if (auto it = kinds.find (path); it != kinds.end() && it->second.first == mt) return it->second.second;
-            const int k = detectKind (f);
-            kinds[path] = { mt, k };
-            kindUpdates.push_back ({ path, mt, k });
+            // new or changed since it was last read: work out its kind, and read its tags
+            const auto text = f.loadFileAsString();
+            const int k = detectKindIn (text, f);
+            KindUpdate u { path, mt, k };
+            u.hasTagLine = readTagLine (text, u.tags);
+            if (u.hasTagLine)
+            {
+                if (u.tags.isEmpty()) tags.erase (path); else tags[path] = u.tags;
+            }
+            else if (auto t = tags.find (path); t != tags.end() && ! t->second.isEmpty() && f.hasWriteAccess()
+                     && f.replaceWithText (withTagLine (text, t->second), false, false, nullptr))
+            {
+                u.mt = juce::String (f.getLastModificationTime().toMilliseconds());   // tagged before tags went in files: write them in now
+            }
+            kinds[path] = { u.mt, k };
+            kindUpdates.push_back (u);
             return k;
         };
         auto stop = [cancel] { return cancel != nullptr && cancel->load(); };
@@ -329,7 +426,7 @@ public:
                 e.file = juce::File (c["path"].toString());
                 e.kind = c.getProperty ("kind", (int) unknown);
                 e.exists = e.file.existsAsFile();
-                if (e.kind == unknown && e.exists) e.kind = kindOf (e.file);
+                if (e.exists) { const int k = kindOf (e.file); if (e.kind == unknown) e.kind = k; }
                 byPath[e.file.getFullPathName()] = e;
             }
 
@@ -350,7 +447,8 @@ public:
                 auto& e = byPath[f.getFullPathName()];
                 if (e.file == juce::File()) { e.file = f; e.inFolder = true; }
                 e.exists = true;
-                if (e.kind == unknown) e.kind = kindOf (f);
+                const int k = kindOf (f);
+                if (e.kind == unknown) e.kind = k;
             }
         }
 
@@ -393,6 +491,12 @@ public:
         for (auto c : lib) if (c.hasType ("KIND")) nodes[c["path"].toString()] = c;
         for (auto& u : updates)
         {
+            if (u.hasTagLine)   // the file's tags are the ones that count
+            {
+                for (int i = lib.getNumChildren(); --i >= 0;)
+                    if (lib.getChild (i).hasType ("TAGS") && lib.getChild (i)["path"].toString() == u.path) lib.removeChild (i, nullptr);
+                if (! u.tags.isEmpty()) lib.appendChild (juce::ValueTree ("TAGS", { { "path", u.path }, { "tags", u.tags.joinIntoString (",") } }), nullptr);
+            }
             auto it = nodes.find (u.path);
             if (it != nodes.end()) { it->second.setProperty ("mt", u.mt, nullptr); it->second.setProperty ("kind", u.kind, nullptr); it->second.setProperty ("v", detectVersion, nullptr); }
             else
@@ -424,10 +528,11 @@ public:
 
     // Is this .sfz a drum kit (one sample per key) or a keys instrument? Files EDP saved say which; others are judged
     // by most of their samples, so a kit with a looped pad or a pad over a few keys is still a kit.
-    static constexpr int detectVersion = 2;     // bump when detectKind changes, so remembered answers are worked out again
-    static int detectKind (const juce::File& f)
+    static constexpr int detectVersion = 3;     // bump when detectKind changes, so remembered answers are worked out again
+    static int detectKind (const juce::File& f) { return detectKindIn (f.loadFileAsString(), f); }
+    static int detectKindIn (juce::String text, const juce::File& f)
     {
-        auto text = f.loadFileAsString();
+        text = withTagLine (text, {});   // a tag can't make it look like a kit or an instrument
         if (text.contains ("(Drum mode)")) return drum;
         if (text.contains ("(Keys mode)")) return keys;
         auto parsed = Sfz::parseText (text, f.getParentDirectory());
@@ -491,6 +596,9 @@ public:
         auto lib = load();
         for (auto& [from, to] : moves) relocateIn (lib, from.getFullPathName(), to.getFullPathName());
         save (lib);
+        std::map<juce::String, juce::StringArray> changed;     // the found file gets the tags too
+        for (auto& [from, to] : moves) changed[to.getFullPathName()] = tagsIn (lib, to.getFullPathName());
+        writeTagLines (changed);
     }
 
     // Presets in the list whose files are gone.

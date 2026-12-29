@@ -887,6 +887,8 @@ String SamplerProcessor::saveSfz (const File& target, bool collect)
     }
     else text = Sfz::writeKeys (name, *prog, getKeysGlobals(), dir, mapPath);
 
+    if (juce::StringArray keep; f.existsAsFile() && PresetLibrary::readTagLine (f.loadFileAsString(), keep))
+        text = PresetLibrary::withTagLine (text, keep);      // saving over a preset keeps its tags
     if (! dir.createDirectory() || ! f.replaceWithText (text)) return "Could not save: can't write " + f.getFullPathName();
 
     if (collect)
