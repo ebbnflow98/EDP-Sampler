@@ -75,6 +75,10 @@ public:
     std::vector<OutputTrack> outputTracks() const; // the extra outputs in use, named after their pads
     ReaperApi reaper;                            // set when running in REAPER (VST3)
     bool inReaper() const { return reaper.available(); }
+    // In REAPER, in Drum mode: the track's MIDI note names follow the pads' names (what the MIDI editor shows).
+    // Checked twice a second; only names that changed are sent, and a name is only taken off if it's still ours.
+    void syncReaperNoteNames();
+    std::array<juce::String, 128> reaperNoteNames;   // what we last named each note
     juce::String makeReaperTracks();             // a track per output, receiving it (assigns outputs first if none are)
     juce::VST3ClientExtensions* getVST3ClientExtensions() override;   // ReaperGlue.cpp
 

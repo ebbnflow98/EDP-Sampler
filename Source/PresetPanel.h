@@ -112,6 +112,7 @@ public:
         addAndMakeVisible (title);
         box.setText (initial);
         box.onReturn = [this] { ok(); };
+        box.onTab = [this] (int dir) { if (onNext) onNext (box.getText(), dir); };
         addAndMakeVisible (box);
         okBtn.onClick = [this] { ok(); };
         cancelBtn.onClick = [this] { close(); };
@@ -121,12 +122,17 @@ public:
     }
 
     std::function<void()> onClosed;
+    // Tab / Shift+Tab / Cmd+Return in the box (dir 1 or -1), with what's typed; unset: they do nothing
+    std::function<void (const juce::String&, int dir)> onNext;
+    bool allowEmpty = false;     // OK with an empty box still reports it
     NativeTextBox box;
+
+    void setTitle (const juce::String& t) { title.setText (t, juce::dontSendNotification); }
 
     void ok()
     {
         const auto t = box.getText();
-        if (t.trim().isNotEmpty() && done) done (t);
+        if ((allowEmpty || t.trim().isNotEmpty()) && done) done (t);
         close();
     }
     void close()

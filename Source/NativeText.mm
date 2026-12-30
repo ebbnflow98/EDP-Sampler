@@ -70,10 +70,33 @@ struct NativeTextBox::Impl
                 });
         }];
         EDP_RETAIN (observer);
+
+        // Tab, Shift+Tab and Cmd+Return while typing in this field: caught before the host sees them
+        NSTextField* f = field;
+        monitor = [NSEvent addLocalMonitorForEventsMatchingMask: NSEventMaskKeyDown handler: ^NSEvent* (NSEvent* ev)
+        {
+            NSWindow* w = [f window];
+            if (w == nil || [ev window] != w) return ev;
+            id fr = [w firstResponder];
+            if (! ([fr isKindOfClass: [NSTextView class]] && [(NSTextView*) fr delegate] == (id) f)) return ev;   // not typing here
+            const unsigned short k = [ev keyCode];
+            const NSEventModifierFlags mods = [ev modifierFlags];
+            const bool tab = k == 48;
+            const bool cmdReturn = (k == 36 || k == 76) && (mods & NSEventModifierFlagCommand) != 0;
+            if (! (tab || cmdReturn)) return ev;
+            const int dir = tab && (mods & NSEventModifierFlagShift) != 0 ? -1 : 1;
+            juce::MessageManager::callAsync ([sp = juce::Component::SafePointer<NativeTextBox> (box), dir]
+            {
+                if (sp != nullptr && sp->onTab) sp->onTab (dir);
+            });
+            return nil;
+        }];
+        EDP_RETAIN (monitor);
     }
 
     ~Impl()
     {
+        if (monitor != nil) { [NSEvent removeMonitor: monitor]; EDP_RELEASE (monitor); }
         [[NSNotificationCenter defaultCenter] removeObserver: observer];
         EDP_RELEASE (observer);
         view.setView (nullptr);
@@ -84,6 +107,7 @@ struct NativeTextBox::Impl
     juce::NSViewComponent view;
     NSTextField* field = nil;
     id observer = nil;
+    id monitor = nil;
 };
 
 NativeTextBox::NativeTextBox()  { impl = std::make_unique<Impl> (*this); }

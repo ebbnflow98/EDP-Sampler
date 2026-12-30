@@ -14,6 +14,7 @@ public:
     void setText (const juce::String&);
     void focus();                          // keyboard focus, with the text selected
     std::function<void()> onReturn;
+    std::function<void (int dir)> onTab;   // Tab or Cmd+Return (1), Shift+Tab (-1); the text stays as typed
 
     void resized() override;
     juce::TextEditor* fallbackEditor();    // the juce::TextEditor when not on macOS (for tests), else nullptr

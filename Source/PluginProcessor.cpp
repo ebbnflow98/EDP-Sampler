@@ -302,8 +302,45 @@ void SamplerProcessor::swapProgram (Program::Ptr p)
     ++modReset;      // mappings may have changed: controllers take over again from their next message
 }
 
+void SamplerProcessor::syncReaperNoteNames()
+{
+    if (! inReaper()) return;
+    std::array<String, 128> want;
+    if (getMode() == drum)
+    {
+        auto prog = getProgram();
+        for (int n = 0; n < numPads && n < 128; ++n)
+            if (! prog->pads[(size_t) n].empty()) want[(size_t) n] = prog->pads[(size_t) n].displayName();
+    }
+    if (want == reaperNoteNames) return;
+    auto Set = reaper.fn<bool (*) (void*, void*, int, int, const char*)> ("SetTrackMIDINoteNameEx");
+    auto Get = reaper.fn<const char* (*) (void*, void*, int, int)> ("GetTrackMIDINoteNameEx");
+    void* track = reaper.parent (1);
+    void* proj = reaper.parent (3);
+    if (Set == nullptr || track == nullptr) return;
+    for (int n = 0; n < 128; ++n)
+    {
+        const auto& w = want[(size_t) n];
+        const auto& had = reaperNoteNames[(size_t) n];
+        if (w == had) continue;
+        if (w.isEmpty())
+        {
+            // the pad was cleared: take the name off, unless someone has renamed the note in REAPER since
+            const char* cur = Get != nullptr ? Get (proj, track, n, 0) : nullptr;
+            if (cur == nullptr || String::fromUTF8 (cur) == had) Set (proj, track, n, -1, "");
+        }
+        else
+        {
+            const char* cur = Get != nullptr ? Get (proj, track, n, 0) : nullptr;
+            if (cur == nullptr || String::fromUTF8 (cur) != w) Set (proj, track, n, -1, w.toRawUTF8());   // -1: every MIDI channel
+        }
+    }
+    reaperNoteNames = want;
+}
+
 void SamplerProcessor::timerCallback()
 {
+    syncReaperNoteNames();
     // free what nothing (not even a sounding voice) uses any more
     for (int i = programPool.size(); --i >= 0;)
         if (programPool.getObjectPointerUnchecked (i)->getReferenceCount() == 1)

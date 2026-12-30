@@ -129,6 +129,23 @@ private:
 //==============================================================================
 // All 128 pads at a glance (4 per row, note 0 at the bottom), with the visible 4x4 window marked.
 // Click or drag to move the window; the mouse wheel on the pads scrolls it too.
+// Turns mouse-wheel / trackpad movement into whole steps (one row of 4 pads each), so a trackpad's many small
+// movements don't race through the banks: a step every `perStep` of movement.
+struct WheelSteps
+{
+    float acc = 0;
+    int operator() (const juce::MouseWheelDetails& w, float perStep = 0.3f)
+    {
+        if (w.deltaY == 0) return 0;
+        if (! w.isSmooth) { acc = 0; return w.deltaY > 0 ? 1 : -1; }   // a mouse-wheel notch: one step
+        if ((acc > 0) != (w.deltaY > 0)) acc = 0;              // a change of direction starts again
+        acc += w.deltaY;
+        const int steps = (int) (acc / perStep);
+        acc -= (float) steps * perStep;
+        return steps;
+    }
+};
+
 class BankStrip : public juce::Component
 {
 public:
@@ -177,7 +194,8 @@ public:
 
     void mouseDown (const juce::MouseEvent& e) override { onView (viewForY (e.position.y)); }
     void mouseDrag (const juce::MouseEvent& e) override { onView (viewForY (e.position.y)); }
-    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override { onView (proc.drumView + (w.deltaY > 0 ? 4 : -4)); }
+    void mouseWheelMove (const juce::MouseEvent&, const juce::MouseWheelDetails& w) override { if (int s = wheel (w)) onView (proc.drumView + 4 * s); }
+    WheelSteps wheel;
 
     void tick()
     {
@@ -869,20 +887,48 @@ public:
         strip.repaint();
     }
 
-    // Rename pad...: a name to show instead of the sample's (spaces and all; empty keeps the old one)
+    // Rename pad...: a name to show instead of the sample's (spaces and all; empty: the sample's name again).
+    // Return or OK saves it; Tab or Cmd+Return saves it and moves on to the next pad with a sample (Shift+Tab: back).
     void renamePad (int n)
     {
         select (n);
+        namingPad = n;
         const auto& slot = proc.getProgram()->pads[(size_t) n];
+        if (namePrompt != nullptr && namePrompt->isVisible())
+        {
+            namePrompt->setTitle ("Name " + Notes::name (n));
+            namePrompt->box.setText (slot.displayName());
+            namePrompt->box.focus();
+            return;
+        }
         auto* top = getParentComponent() != nullptr ? getParentComponent() : this;    // scaled with the plugin
-        namePrompt = std::make_unique<NamePrompt> ("Name " + Notes::name (n), slot.displayName(),
-                                                   [this, n] (const juce::String& t) { proc.setPadLabel (n, t); syncControls(); });
-        namePrompt->onClosed = [safe = juce::Component::SafePointer<DrumPage> (this)] { if (safe != nullptr) safe->namePrompt.reset(); };
+        auto save = [this] (const juce::String& t) { if (namingPad >= 0) { proc.setPadLabel (namingPad, t); syncControls(); } };
+        namePrompt = std::make_unique<NamePrompt> ("Name " + Notes::name (n), slot.displayName(), save);
+        namePrompt->allowEmpty = true;
+        namePrompt->onNext = [this, save] (const juce::String& t, int dir)
+        {
+            save (t);
+            renamePad (nextNamedPad (namingPad, dir));
+        };
+        namePrompt->onClosed = [safe = juce::Component::SafePointer<DrumPage> (this)] { if (safe != nullptr) { safe->namePrompt.reset(); safe->namingPad = -1; } };
         top->addAndMakeVisible (*namePrompt);
         namePrompt->setBounds (top->getLocalBounds());
         namePrompt->box.focus();
     }
+    // The next pad (dir 1) or previous one (-1) that has a sample, wrapping round; this one if no other has.
+    int nextNamedPad (int from, int dir) const
+    {
+        auto prog = proc.getProgram();
+        for (int i = 1; i < SamplerProcessor::numPads; ++i)
+        {
+            const int n = ((from + dir * i) % SamplerProcessor::numPads + SamplerProcessor::numPads) % SamplerProcessor::numPads;
+            if (! prog->pads[(size_t) n].empty()) return n;
+        }
+        return from;
+    }
     std::unique_ptr<NamePrompt> namePrompt;
+    int namingPad = -1;
+    WheelSteps wheel;
 
     void select (int note)
     {
@@ -964,7 +1010,8 @@ public:
 
     void mouseWheelMove (const juce::MouseEvent& e, const juce::MouseWheelDetails& w) override
     {
-        if (gridArea.contains (e.getEventRelativeTo (this).getPosition())) setView (proc.drumView + (w.deltaY > 0 ? 4 : -4));
+        if (gridArea.contains (e.getEventRelativeTo (this).getPosition()))
+            if (int s = wheel (w)) setView (proc.drumView + 4 * s);
     }
 
     void paint (juce::Graphics& g) override

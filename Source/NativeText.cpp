@@ -2,14 +2,24 @@
 
 #if ! JUCE_MAC   // macOS: NativeText.mm
 
-struct NativeTextBox::Impl
+struct NativeTextBox::Impl : juce::KeyListener
 {
+    explicit Impl (NativeTextBox& o) : owner (o) {}
+    bool keyPressed (const juce::KeyPress& k, juce::Component*) override
+    {
+        const bool tab = k.getKeyCode() == juce::KeyPress::tabKey;
+        const bool cmdReturn = k.getKeyCode() == juce::KeyPress::returnKey && k.getModifiers().isCommandDown();
+        if ((tab || cmdReturn) && owner.onTab) { owner.onTab (tab && k.getModifiers().isShiftDown() ? -1 : 1); return true; }
+        return false;
+    }
+    NativeTextBox& owner;
     juce::TextEditor ed;
 };
 
-NativeTextBox::NativeTextBox() : impl (std::make_unique<Impl>())
+NativeTextBox::NativeTextBox() : impl (std::make_unique<Impl> (*this))
 {
     auto& e = impl->ed;
+    e.addKeyListener (impl.get());
     e.setFont (juce::Font (juce::FontOptions (14.0f)));
     e.setIndents (6, 4);
     e.setColour (juce::TextEditor::backgroundColourId, juce::Colour (0xff141416));
