@@ -1634,7 +1634,7 @@ std::vector<OutputTrack> SamplerProcessor::outputTracks() const
     {
         const auto& slot = prog->pads[(size_t) p];
         const int o = roundToInt (getPadValue (p, outputIdx));
-        if (! slot.empty() && o > 0) names[o].add (slot.name());
+        if (! slot.empty() && o > 0) names[o].add (slot.displayName());   // the name you gave the pad, if any
     }
     std::vector<OutputTrack> out;
     for (auto& [o, n] : names) out.push_back ({ o, n.joinIntoString (" + ") });
