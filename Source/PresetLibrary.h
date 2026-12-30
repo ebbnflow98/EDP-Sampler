@@ -49,6 +49,70 @@ public:
 
     juce::File settingsFile() const { return props->getFile(); }
 
+    //==========================================================================
+    // The last scan, remembered (in memory, and in a file next to the library's for the next time the host starts),
+    // so the list can be shown straight away while a new scan runs.
+    juce::File cacheFile() const { return settingsFile().getSiblingFile ("PresetCache.txt"); }
+    static juce::CriticalSection& cacheLock() { static juce::CriticalSection c; return c; }
+    static std::map<juce::String, std::vector<Entry>>& memoryCache() { static std::map<juce::String, std::vector<Entry>> m; return m; }
+
+    // What the last scan found (empty if there's never been one)
+    std::vector<Entry> cachedEntries() const
+    {
+        const auto key = cacheFile().getFullPathName();
+        {
+            const juce::ScopedLock sl (cacheLock());
+            if (auto it = memoryCache().find (key); it != memoryCache().end()) return it->second;
+        }
+        std::vector<Entry> out;
+        juce::StringArray lines;
+        cacheFile().readLines (lines);
+        if (lines.isEmpty() || lines[0] != "EDP preset cache 1") return out;
+        out.reserve ((size_t) lines.size());
+        for (int i = 1; i < lines.size(); ++i)
+        {
+            // kind|kindSet|inFolder|exists|tag,tag|path   (the path is everything after the fifth |, so it may contain |)
+            const auto& line = lines[i];
+            juce::StringArray f;
+            int from = 0;
+            for (int n = 0; n < 5 && from >= 0; ++n)
+            {
+                const int bar = line.indexOfChar (from, '|');
+                if (bar < 0) { from = -1; break; }
+                f.add (line.substring (from, bar));
+                from = bar + 1;
+            }
+            if (from < 0) continue;
+            Entry e;
+            e.kind = f[0].getIntValue(); e.kindSet = f[1] == "1"; e.inFolder = f[2] == "1"; e.exists = f[3] == "1";
+            e.tags = juce::StringArray::fromTokens (f[4], ",", "");
+            e.tags.removeEmptyStrings();
+            const auto path = line.substring (from);
+            if (! juce::File::isAbsolutePath (path)) continue;
+            e.file = juce::File (path);
+            if (juce::File::isAbsolutePath (e.file.getFullPathName())) out.push_back (std::move (e));
+        }
+        const juce::ScopedLock sl (cacheLock());
+        memoryCache()[key] = out;
+        return out;
+    }
+
+    // Remembers a scan (any thread): in memory, and written to the file
+    static void rememberEntries (const juce::File& cache, const std::vector<Entry>& es)
+    {
+        {
+            const juce::ScopedLock sl (cacheLock());
+            memoryCache()[cache.getFullPathName()] = es;
+        }
+        juce::String text;
+        text.preallocateBytes (es.size() * 96);
+        text << "EDP preset cache 1\n";
+        for (auto& e : es)
+            text << e.kind << "|" << (e.kindSet ? "1" : "0") << "|" << (e.inFolder ? "1" : "0") << "|" << (e.exists ? "1" : "0") << "|"
+                 << e.tags.joinIntoString (",") << "|" << e.file.getFullPathName() << "\n";
+        cache.replaceWithText (text, false, false, "\n");
+    }
+
     // Has the library been changed by someone else (EDP Sampler and EDP Drum Rack share it, and so do other
     // instances) since we last wrote or asked? The first call only takes note.
     bool changedElsewhere()

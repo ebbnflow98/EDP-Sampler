@@ -381,16 +381,23 @@ public:
     void refresh (std::function<void()> then = {})
     {
         tagBar.colours = lib.tagColours();
+        if (all.empty())
+        {
+            // show what the last scan found straight away; the new scan replaces it when it's done
+            all = lib.cachedEntries();
+            if (! all.empty()) { showingCache = true; scanning = true; filter(); }
+        }
         const int gen = ++scanGen;
         ++scanCount;
         scanning = true;
         ++pending;
         updateTitle();
-        pool.addJob ([snap = lib.snapshot(), gen, cancel = cancelScan, safe = juce::Component::SafePointer<PresetPanel> (this), then]
+        pool.addJob ([snap = lib.snapshot(), gen, cancel = cancelScan, safe = juce::Component::SafePointer<PresetPanel> (this), then, cache = lib.cacheFile()]
         {
             std::vector<PresetLibrary::KindUpdate> kinds;
             auto found = PresetLibrary::scan (snap, kinds, cancel.get());
             if (cancel->load()) return;
+            PresetLibrary::rememberEntries (cache, found);
             juce::MessageManager::callAsync ([safe, gen, found = std::move (found), kinds = std::move (kinds), then]() mutable
             {
                 if (safe == nullptr) return;
@@ -399,7 +406,14 @@ public:
                 safe->lib.storeKinds (kinds);
                 safe->all = std::move (found);
                 safe->scanning = false;
-                safe->filter();
+                if (std::exchange (safe->showingCache, false))
+                {
+                    // the list was already showing the remembered one: update it where it is
+                    const int y = safe->list.getViewport()->getViewPositionY();
+                    safe->filter (false);
+                    safe->list.getViewport()->setViewPosition (0, y);
+                }
+                else safe->filter();
                 safe->tagBar.repaint();
                 safe->list.repaint();
                 if (then) then();
@@ -421,6 +435,7 @@ public:
 
     bool isScanning() const { return scanning; }
     int scanCount = 0;        // (for tests)
+    bool showingCache = false;    // the list shows the last scan's presets while a new scan runs
     juce::String titleText() const { return title.getText(); }
     bool isBusy() const { return pending > 0; }     // a scan or search whose result hasn't arrived yet
 
