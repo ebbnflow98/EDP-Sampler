@@ -259,6 +259,9 @@ namespace Notes
     {
         return juce::MidiMessage::getMidiNoteName (juce::jlimit (0, 127, n), true, true, 3);
     }
+    // What the drum pads call a note: its name (C1), or its MIDI number (36) when numbers are switched on
+    inline std::atomic<bool>& showNumbers() { static std::atomic<bool> b { false }; return b; }
+    inline juce::String label (int n) { return showNumbers() ? juce::String (juce::jlimit (0, 127, n)) : name (n); }
 
     // Parses "60", "C3", "F#2", "Bb1", "C-2" (Ableton convention, C3 = 60). Returns -1 if not a note.
     inline int parse (juce::String s, int octaveForMiddleC = 3)

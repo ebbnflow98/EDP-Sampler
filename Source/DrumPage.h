@@ -27,7 +27,7 @@ public:
         auto in = r.reduced (8, 6).toNearestInt();
         auto top = in.removeFromTop (14);
         g.setColour (Theme::dim); g.setFont (Theme::font (11));
-        g.drawText (Notes::name (note), top, Justification::topLeft);
+        g.drawText (Notes::label (note), top, Justification::topLeft);
         if (proc.isParamPad (note)) { g.setColour (Theme::dim.withAlpha (0.5f)); g.drawText ("auto", top, Justification::topRight); }
         if (missing)
         {
@@ -65,6 +65,9 @@ public:
             m.addItem (3, "Add layers...");
             m.addSeparator();
             m.addItem (1, "Clear pad", has);
+            m.addSeparator();
+            m.addItem (6, "Show note numbers", true, Notes::showNumbers());
+            m.addItem (7, "Show note names", true, ! Notes::showNumbers());
             m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (this),
                              [safe = juce::Component::SafePointer<PadComponent> (this), n = note] (int r)
                              {
@@ -73,6 +76,7 @@ public:
                                  if ((r == 2 || r == 3) && safe->onLayers) safe->onLayers (n, r == 3);
                                  if (r == 4 && safe->onRename) safe->onRename (n);
                                  if (r == 5) { safe->proc.setPadLabel (n, {}); if (safe->onRenamed) safe->onRenamed(); }
+                                 if ((r == 6 || r == 7) && safe->onNoteLabels) safe->onNoteLabels (r == 6);
                              });
             return;
         }
@@ -108,6 +112,7 @@ public:
     std::function<void (int note, bool addNow)> onLayers;     // open the Layers panel (and the file chooser)
     std::function<void (int note)> onRename;                  // "Rename pad..."
     std::function<void()> onRenamed;
+    std::function<void (bool numbers)> onNoteLabels;
 
     void setSelected (bool s) { if (s != selected) { selected = s; repaint(); } }
     void tick (float hit)
@@ -315,7 +320,7 @@ private:
     {
         Row (MidiMapPanel& o, int i, const Mapping& m) : owner (o), index (i), map (m)
         {
-            pad.setText (Notes::name (m.pad), juce::dontSendNotification);
+            pad.setText (Notes::label (m.pad), juce::dontSendNotification);
             setting.setText (owner.proc.padValueLabel (m.param), juce::dontSendNotification);
             for (auto* l : { &pad, &setting }) { l->setFont (Theme::font (13)); addAndMakeVisible (l); }
             src.addItem ("Pitch bend", 1000); src.addItem ("Aftertouch", 1001);
@@ -507,7 +512,7 @@ public:
 
     void chooseFiles()
     {
-        chooser = std::make_unique<juce::FileChooser> ("Add layers to " + Notes::name (pad), juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
+        chooser = std::make_unique<juce::FileChooser> ("Add layers to " + Notes::label (pad), juce::File(), "*.wav;*.aif;*.aiff;*.flac;*.ogg;*.mp3");
         chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectFiles | juce::FileBrowserComponent::canSelectMultipleItems,
                               [safe = juce::Component::SafePointer<LayerPanel> (this), n = pad] (const juce::FileChooser& fc)
                               {
@@ -759,6 +764,7 @@ public:
             pc->onLayers = [this] (int n, bool addNow) { select (n); showLayers (true); if (addNow) layers.chooseFiles(); };
             pc->onRename = [this] (int n) { renamePad (n); };
             pc->onRenamed = [this] { syncControls(); };
+            pc->onNoteLabels = [this] (bool numbers) { setNoteNumbers (numbers); };
             addAndMakeVisible (pc);
         }
         addAndMakeVisible (strip);
@@ -766,6 +772,9 @@ public:
         viewLabel.setColour (juce::Label::textColourId, Theme::dim);
         viewLabel.setJustificationType (juce::Justification::centred);
         addAndMakeVisible (viewLabel);
+        viewLabel.addMouseListener (&viewLabelClick, false);      // clicking it switches between note names and numbers
+        viewLabelClick.onClick = [this] { setNoteNumbers (! Notes::showNumbers()); };
+        Notes::showNumbers() = PresetLibrary().getSetting ("noteNumbers") == "1";
 
         title.setFont (Theme::font (18, true));
         addAndMakeVisible (title);
@@ -891,8 +900,19 @@ public:
     {
         proc.drumView = juce::jlimit (0, SamplerProcessor::numPads - 16, (first / 4) * 4);
         for (int i = 0; i < pads.size(); ++i) { pads[i]->setNote (proc.drumView + i); pads[i]->setSelected (proc.drumView + i == proc.selectedPad); }
-        viewLabel.setText (Notes::name (proc.drumView) + "\n" + Notes::name (proc.drumView + 15), juce::dontSendNotification);
+        viewLabel.setText (Notes::label (proc.drumView) + "\n" + Notes::label (proc.drumView + 15), juce::dontSendNotification);
         strip.repaint();
+    }
+
+public:
+    // Pads, titles and menus show notes as names (C1) or MIDI numbers (36); remembered, for both plugins
+    void setNoteNumbers (bool numbers)
+    {
+        Notes::showNumbers() = numbers;
+        PresetLibrary().setSetting ("noteNumbers", numbers ? "1" : "0");
+        setView (proc.drumView);
+        refresh();
+        for (auto* p : pads) p->repaint();
     }
 
     // Rename pad...: a name to show instead of the sample's (spaces and all; empty: the sample's name again).
@@ -904,14 +924,14 @@ public:
         const auto& slot = proc.getProgram()->pads[(size_t) n];
         if (namePrompt != nullptr && namePrompt->isVisible())
         {
-            namePrompt->setTitle ("Name " + Notes::name (n));
+            namePrompt->setTitle ("Name " + Notes::label (n));
             namePrompt->box.setText (slot.displayName());
             namePrompt->box.focus();
             return;
         }
         auto* top = getParentComponent() != nullptr ? getParentComponent() : this;    // scaled with the plugin
         auto save = [this] (const juce::String& t) { if (namingPad >= 0) { proc.setPadLabel (namingPad, t); syncControls(); } };
-        namePrompt = std::make_unique<NamePrompt> ("Name " + Notes::name (n), slot.displayName(), save);
+        namePrompt = std::make_unique<NamePrompt> ("Name " + Notes::label (n), slot.displayName(), save);
         namePrompt->allowEmpty = true;
         namePrompt->onNext = [this, save] (const juce::String& t, int dir)
         {
@@ -960,7 +980,7 @@ public:
         juce::String name = shown == nullptr ? juce::String ("Empty") : shown->name() + (shown->missing() ? "  (missing)" : "");
         if (slot.layers.size() > 1) name << "  (layer " << (li + 1) << " of " << (int) slot.layers.size() << ")";
         if (slot.label.isNotEmpty()) name = slot.label + "  (" + name + ")";      // its own name, then the sample's
-        title.setText (Notes::name (proc.selectedPad) + "  -  " + name, juce::dontSendNotification);
+        title.setText (Notes::label (proc.selectedPad) + "  -  " + name, juce::dontSendNotification);
         title.setColour (juce::Label::textColourId, shown != nullptr && shown->missing() ? Theme::missing : Theme::text);
         layersBtn.setButtonText (slot.layers.size() > 1 ? "Layers (" + juce::String ((int) slot.layers.size()) + ")" : juce::String ("Layers"));
         for (auto* p : pads) p->repaint();
@@ -1145,7 +1165,7 @@ public:
     {
         const int pad = proc.selectedPad;
         juce::PopupMenu m, bendM, atM, ccM;
-        m.addSectionHeader (Notes::name (pad) + " " + proc.padValueLabel (idx));
+        m.addSectionHeader (Notes::label (pad) + " " + proc.padValueLabel (idx));
         m.addItem (1, proc.isLearning (pad, idx) ? "Cancel MIDI Learn" : "MIDI Learn (then move a controller)");
         bendM.addItem (100, "Any channel");
         for (int c = 1; c <= 16; ++c) bendM.addItem (100 + c, "Channel " + juce::String (c));
@@ -1186,7 +1206,7 @@ public:
                 else
                 {
                     proc.startLearn (pad, idx);
-                    if (onStatus) onStatus ("MIDI Learn: move a controller for " + Notes::name (pad) + " " + proc.padValueLabel (idx));
+                    if (onStatus) onStatus ("MIDI Learn: move a controller for " + Notes::label (pad) + " " + proc.padValueLabel (idx));
                 }
             }
             else if (r == 2) showMidiMap (true);
@@ -1267,7 +1287,10 @@ private:
     }
 
     SamplerProcessor& proc;
+public:     // (for tests)
     juce::Label title, viewLabel;
+private:
+    struct Click : juce::MouseListener { std::function<void()> onClick; void mouseUp (const juce::MouseEvent& e) override { if (! e.mods.isPopupMenu() && onClick) onClick(); } } viewLabelClick;
     juce::TextButton clear { "Clear pad" };
     Knob volume { "Volume" }, pan { "Pan", true }, tune { "Transpose", true }, fine { "Detune", true }, vel { "Vel > Vol" },
          attack { "Attack" }, decay { "Decay" }, sustain { "Sustain" }, release { "Release" }, cutoff { "Frequency" }, reso { "Resonance" };
