@@ -11,7 +11,7 @@ Kits and instruments are saved as **SFZ** files, a plain-text format many sample
 
 ## Using it
 
-- Below, **Drum** means EDP Drum Rack and **Keys** means EDP Sampler. Both share the preset list, tags and update settings. Projects saved before the split that used EDP Sampler's Drum mode still open in EDP Sampler as drums, with their settings (all through Main, since EDP Sampler has one output); to get the 17 outputs and automatable pads back, save the kit and load it into EDP Drum Rack.
+- Below, **Drum** means EDP Drum Rack and **Keys** means EDP Sampler. Both share the preset list, tags and update settings. Projects saved before the split that used EDP Sampler's Drum mode still open in EDP Sampler as drums, with their settings (all through Main, since EDP Sampler has one output); to get the separate outputs and automatable pads back, save the kit and load it into EDP Drum Rack.
 - **Drum**: drag audio files (or a folder) onto pads; dropping several fills the following pads, up to the last note. Click a pad to hear it. Right-click a pad to clear it.
 - **Tabs (Drum)**: under the waveform, **Sound** has a pad's Sample, Envelope and Filter settings; **Loop** has its playback points and looping; **Scratch** has Scratch; **Output** has the pad's output, Auto-assign, All to Main and REAPER tracks.
 - **Window size**: drag the plugin's bottom-right corner to scale the whole interface (60% to 200%); it keeps its shape, and the size is saved with the project.
