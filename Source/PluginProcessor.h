@@ -18,7 +18,7 @@ public:
     static constexpr int numPadValues = 25;             // settings per pad, in PadParams order
     static constexpr int selectorIdx = 17, scratchIdx = 18, positionIdx = 19, outputIdx = 20,
                          loopIdx = 21, loopStartIdx = 22, loopEndIdx = 23, xfadeIdx = 24;
-    static constexpr int numOutputs = 17;               // Main + Out 2..17, stereo each
+    static constexpr int numOutputs = 64;               // Main + Out 2..64, stereo each: 128 channels, REAPER's most per track
     static constexpr int maxLayers = 64;
     static constexpr int maxVoices = 64;
 
