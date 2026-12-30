@@ -202,19 +202,18 @@ namespace Updater
     }
 
     // Settings: check on startup (on by default), and when it last checked.
-    inline juce::PropertiesFile& settings()
+    // A fresh one each time (it's a small file), never kept: a PropertiesFile is a JUCE Timer, and one kept in a
+    // static outlives JUCE's event system when the host removes the last copy of the plugin, which can crash the host.
+    inline std::unique_ptr<juce::PropertiesFile> settings()
     {
-        static juce::PropertiesFile p ([]
-        {
-            juce::PropertiesFile::Options o;
-            o.applicationName = "Updates"; o.filenameSuffix = ".settings";
-            o.folderName = "EDP Sampler"; o.osxLibrarySubFolder = "Application Support";
-            return o;
-        }());
-        return p;
+        juce::PropertiesFile::Options o;
+        o.applicationName = "Updates"; o.filenameSuffix = ".settings";
+        o.folderName = "EDP Sampler"; o.osxLibrarySubFolder = "Application Support";
+        o.millisecondsBeforeSaving = 0;     // saved as soon as it's changed
+        return std::make_unique<juce::PropertiesFile> (o);
     }
-    inline bool checkOnStartup()          { return settings().getBoolValue ("checkOnStartup", true); }
-    inline void setCheckOnStartup (bool b) { settings().setValue ("checkOnStartup", b); settings().saveIfNeeded(); }
+    inline bool checkOnStartup()          { return settings()->getBoolValue ("checkOnStartup", true); }
+    inline void setCheckOnStartup (bool b) { settings()->setValue ("checkOnStartup", b); settings()->saveIfNeeded(); }
 
     // One shared check per run of the host, at most once a day unless asked for: every plugin window asks this.
     struct State
@@ -236,15 +235,15 @@ namespace Updater
         if (! force)
         {
             if (ph != State::idle || ! checkOnStartup()) return;
-            const auto last = juce::Time ((juce::int64) settings().getValue ("lastCheck", "0").getLargeIntValue());
+            const auto last = juce::Time ((juce::int64) settings()->getValue ("lastCheck", "0").getLargeIntValue());
             if (juce::Time::getCurrentTime() - last < juce::RelativeTime::hours (20))
             {
                 // checked recently: remember what it found
-                const auto v = settings().getValue ("latestVersion");
+                const auto v = settings()->getValue ("latestVersion");
                 if (v.isNotEmpty() && compareVersions (v, currentVersion()) > 0)
                 {
                     const juce::ScopedLock sl (s.lock);
-                    s.latest = { v, settings().getValue ("latestPage"), settings().getValue ("latestZip") };
+                    s.latest = { v, settings()->getValue ("latestPage"), settings()->getValue ("latestZip") };
                     s.phase = State::available;
                 }
                 else s.phase = State::upToDate;
@@ -260,14 +259,15 @@ namespace Updater
             juce::MessageManager::callAsync ([r, error]
             {
                 auto& st2 = state();
-                settings().setValue ("lastCheck", juce::String (juce::Time::getCurrentTime().toMilliseconds()));
+                auto prefs = settings();
+                prefs->setValue ("lastCheck", juce::String (juce::Time::getCurrentTime().toMilliseconds()));
                 if (r)
                 {
-                    settings().setValue ("latestVersion", r->version);
-                    settings().setValue ("latestPage", r->pageUrl);
-                    settings().setValue ("latestZip", r->zipUrl);
+                    prefs->setValue ("latestVersion", r->version);
+                    prefs->setValue ("latestPage", r->pageUrl);
+                    prefs->setValue ("latestZip", r->zipUrl);
                 }
-                settings().saveIfNeeded();
+                prefs->saveIfNeeded();
                 const juce::ScopedLock sl (st2.lock);
                 if (r && compareVersions (r->version, currentVersion()) > 0 && r->zipUrl.isNotEmpty()) { st2.latest = *r; st2.phase = State::available; }
                 else if (r) { st2.phase = State::upToDate; st2.message = "Up to date (" + currentVersion() + ")"; }
