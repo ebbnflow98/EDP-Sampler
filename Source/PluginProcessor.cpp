@@ -1688,6 +1688,24 @@ String SamplerProcessor::makeReaperTracks()
     if (outputCount() <= 1) return oneOutputNote();
     if (! inReaper()) return "Only works in REAPER (VST3)";
     if (outputTracks().empty()) autoAssignOutputs();
+    else
+    {
+        // pads with a sample still on Main (added since the tracks were made): the next free outputs
+        auto prog = getProgram();
+        std::set<int> used;
+        for (int p = 0; p < numPads; ++p) if (! prog->pads[(size_t) p].empty()) used.insert (roundToInt (getPadValue (p, outputIdx)));
+        int next = 1;
+        for (int p = 0; p < numPads; ++p)
+        {
+            if (prog->pads[(size_t) p].empty() || roundToInt (getPadValue (p, outputIdx)) != 0) continue;
+            while (used.count (next)) ++next;
+            if (next >= outputCount()) break;            // all 16 extra outputs taken: the rest stay on Main
+            beginPadGesture (p, outputIdx);
+            setPadValue (p, outputIdx, (float) next);
+            endPadGesture (p, outputIdx);
+            used.insert (next);
+        }
+    }
     return buildOutputTracks (reaper, outputTracks());
 }
 
