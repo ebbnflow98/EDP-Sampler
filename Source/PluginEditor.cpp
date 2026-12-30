@@ -67,8 +67,21 @@ SamplerEditor::SamplerEditor (SamplerProcessor& p)
             if (safe != nullptr && fc.getResult().existsAsFile()) safe->loadPreset (fc.getResult());
         });
     };
-    saveBtn.onClick = [this] { chooseSave (false); };
-    collectBtn.onClick = [this] { chooseSave (true); };
+    // right-click (or Ctrl-click) either: the default save folder
+    auto saveOrMenu = [this] (TextButton& b, bool collect)
+    {
+        if (std::exchange (rightClick.popup, false) || ModifierKeys::getCurrentModifiers().isPopupMenu())
+        {
+            presets.saveFolderMenu().showMenuAsync (PopupMenu::Options().withTargetComponent (&b),
+                                                   [safe = SafePointer<SamplerEditor> (this)] (int r) { if (safe != nullptr && r > 0) safe->presets.saveFolderItem (r); });
+            return;
+        }
+        chooseSave (collect);
+    };
+    saveBtn.addMouseListener (&rightClick, false);
+    collectBtn.addMouseListener (&rightClick, false);
+    saveBtn.onClick = [this, saveOrMenu] { saveOrMenu (saveBtn, false); };
+    collectBtn.onClick = [this, saveOrMenu] { saveOrMenu (collectBtn, true); };
     clearBtn.onClick = [this] { proc.clearAll(); refreshAll(); };
 
     locateBtn.onClick = [this]
@@ -168,6 +181,8 @@ SamplerEditor::SamplerEditor (SamplerProcessor& p)
 SamplerEditor::~SamplerEditor()
 {
     stopTimer();
+    saveBtn.removeMouseListener (&rightClick);
+    collectBtn.removeMouseListener (&rightClick);
     setLookAndFeel (nullptr);
 }
 
@@ -210,7 +225,8 @@ File SamplerEditor::defaultSaveFile() const
                        : sample != File() ? sample.getFileNameWithoutExtension()
                        : String (d ? "Drum Kit" : "Instrument")) + ".sfz";
     File dir;
-    if (sample != File()) dir = (kit != File() && sample.isAChildOf (kit.getParentDirectory())) ? kit.getParentDirectory() : sample.getParentDirectory();
+    if (auto chosen = library.saveFolder(); chosen != File()) dir = chosen;      // the default save folder, if you set one
+    else if (sample != File()) dir = (kit != File() && sample.isAChildOf (kit.getParentDirectory())) ? kit.getParentDirectory() : sample.getParentDirectory();
     else if (kit != File()) dir = kit.getParentDirectory();
     else dir = File::getSpecialLocation (File::userMusicDirectory);
     return dir.getChildFile (name);

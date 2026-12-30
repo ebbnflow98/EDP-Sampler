@@ -68,6 +68,14 @@ public:
         lastSeen = props->getFile().getLastModificationTime();
     }
 
+    // Where Save... and Collect and save... start (both plugins); none: the samples' folder.
+    juce::File saveFolder()
+    {
+        const auto p = getSetting ("saveFolder");
+        return juce::File::isAbsolutePath (p) && juce::File (p).isDirectory() ? juce::File (p) : juce::File();
+    }
+    void setSaveFolder (const juce::File& dir) { setSetting ("saveFolder", dir == juce::File() ? juce::String() : dir.getFullPathName()); }
+
     // Files you load or save join the list.
     void addFile (const juce::File& f, int kind)
     {

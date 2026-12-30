@@ -36,7 +36,8 @@ public:
     juce::TextButton drumBtn { "Drum" }, keysBtn { "Keys" }, loadBtn { "Load..." }, saveBtn { "Save..." },
                      collectBtn { "Collect and save..." }, clearBtn { "Clear" }, locateBtn { "Locate..." }, searchBtn { "Search folder..." };
     juce::Label kitName, status;
-    PresetLibrary library;
+    mutable PresetLibrary library;     // (mutable: reading a setting reloads the file)
+    struct RightClick : juce::MouseListener { bool popup = false; void mouseDown (const juce::MouseEvent& e) override { popup = e.mods.isPopupMenu(); } } rightClick;
     PresetPanel presets;
     juce::TextButton presetsBtn { "Presets" }, prevBtn, nextBtn;
     juce::TextButton versionBtn, updateBtn;     // the version (menu: check for updates...), and "Update to v..." when there's one

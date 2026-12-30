@@ -315,10 +315,13 @@ public:
                 remove.addItem (2000 + i, fs[i].getFileName());
             }
             if (! fs.isEmpty()) { m.addSeparator(); m.addSubMenu ("Remove folder", remove); m.addItem (1, "Rescan folders"); }
+            m.addSeparator();
+            m.addSubMenu ("Default save folder", saveFolderMenu());
             m.showMenuAsync (juce::PopupMenu::Options().withTargetComponent (&foldersBtn), [safe = juce::Component::SafePointer<PresetPanel> (this), fs] (int r)
             {
                 if (safe == nullptr) return;
                 if (r == 2) { safe->searchForMissing(); return; }
+                if (r >= 3001 && r <= 3003) { safe->saveFolderItem (r); return; }
                 if (r >= 2000) safe->lib.removeFolder (fs[r - 2000]);
                 else if (r >= 1000) fs[r - 1000].revealToUser();
                 safe->refresh();
@@ -334,6 +337,43 @@ public:
     {
         cancelScan->store (true);
         pool.removeAllJobs (true, 4000);
+    }
+
+    // Default save folder: a menu (ids 3001-3003, for saveFolderItem) used here and by right-clicking Save
+    juce::PopupMenu saveFolderMenu()
+    {
+        juce::PopupMenu m;
+        const auto dir = lib.saveFolder();
+        m.addSectionHeader ("Save starts in: " + (dir != juce::File() ? dir.getFileName() : juce::String ("the samples' folder")));
+        m.addItem (3001, dir != juce::File() ? "Choose another folder..." : "Choose default save folder...");
+        m.addItem (3002, "Start in the samples' folder", true, dir == juce::File());
+        if (dir != juce::File()) m.addItem (3003, "Show in Finder");
+        return m;
+    }
+    void saveFolderItem (int r)
+    {
+        if (r == 2 + 3000) { lib.setSaveFolder ({}); if (onStatus) onStatus ("Save starts in the samples' folder"); }
+        if (r == 3 + 3000) lib.saveFolder().revealToUser();
+        if (r != 1 + 3000) return;
+        const auto start = lib.saveFolder() != juce::File() ? lib.saveFolder() : juce::File::getSpecialLocation (juce::File::userMusicDirectory);
+        chooser = std::make_unique<juce::FileChooser> ("Default folder for saving presets", start);
+        chooser->launchAsync (juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories,
+                              [safe = juce::Component::SafePointer<PresetPanel> (this)] (const juce::FileChooser& fc)
+        {
+            const auto dir = fc.getResult();
+            if (safe == nullptr || ! dir.isDirectory()) return;
+            safe->setSaveFolder (dir);
+        });
+    }
+    // Saves start here from now on; it's added to the list's folders (unless one already holds it), so what's saved there is listed.
+    void setSaveFolder (const juce::File& dir)
+    {
+        lib.setSaveFolder (dir);
+        bool listed = false;
+        for (auto& f : lib.folders()) listed |= dir == f || dir.isAChildOf (f);
+        if (! listed) lib.addFolder (dir);
+        if (onStatus) onStatus ("Save starts in " + dir.getFileName());
+        if (! listed && isVisible()) refresh();
     }
 
     // Rescans the library on a background thread (the plugin stays usable); `then` runs once the list is up to date.
