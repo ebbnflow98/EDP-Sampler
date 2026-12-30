@@ -37,6 +37,7 @@ AudioProcessorValueTreeState::ParameterLayout SamplerProcessor::createLayout (in
             else spare.push_back (std::move (g));
         }
         void add (std::unique_ptr<AudioParameterFloat> p) { real.add (std::move (p)); }
+        void add (std::unique_ptr<AudioParameterChoice> p) { real.add (std::move (p)); }
     } layout { {}, spare, kind };
     auto pid = [] (const String& s) { return ParameterID { s, 1 }; };
 
@@ -200,6 +201,9 @@ AudioProcessorValueTreeState::ParameterLayout SamplerProcessor::createLayout (in
     fg->addChild (std::make_unique<AudioParameterChoice> (pid ("k_glide"), "Keys Glide", StringArray { "Off", "Portamento", "Glide" }, 0));
     fl ("k_glidetime", "Keys Glide Time", skewed (0, 5000, 300), 50.0f, attr (msString));
     layout.add (std::move (fg));
+    // Peak limit: samples louder than this are turned down so their loudest point is here (quieter ones are left alone).
+    // Last, so every parameter from before keeps its place.
+    layout.add (std::make_unique<AudioParameterChoice> (pid ("peaklimit"), "Peak Limit", peakLimitNames(), 0));
     return std::move (layout.real);
 }
 
@@ -245,7 +249,7 @@ SamplerProcessor::SamplerProcessor (int k)
         auto* t = spareParams.at (n);           // the other plugin's setting: stays at its default
         return &spareValues.emplace_back (t->convertFrom0to1 (t->getDefaultValue()));
     };
-    master = g ("master"); kTranspose = g ("k_transpose"); kDetune = g ("k_detune"); kVelsens = g ("k_velsens");
+    master = g ("master"); peakLimit = g ("peaklimit"); kTranspose = g ("k_transpose"); kDetune = g ("k_detune"); kVelsens = g ("k_velsens");
     kAttack = g ("k_attack"); kDecay = g ("k_decay"); kSustain = g ("k_sustain"); kRelease = g ("k_release");
     kFtype = g ("k_ftype"); kCutoff = g ("k_cutoff"); kReso = g ("k_reso"); kBend = g ("k_bend");
     kSelect = g ("k_select");
@@ -372,6 +376,7 @@ SampleData::Ptr SamplerProcessor::loadSample (const File& f)
         s->loopStart = md["Loop0Start"].getIntValue();
         s->loopEnd = md["Loop0End"].getIntValue();
     }
+    s->peak = s->buffer.getMagnitude (0, s->length());
     sampleCache[key] = s;
     return s;
 }
@@ -1157,7 +1162,7 @@ void SamplerProcessor::handleMidi (const MidiMessage& m, const Program& prog, co
                     }
                 }
                 st.semis = layer.tune;
-                st.gainL = st.gainR = (1.0f + pp.velsens * (fv - 1.0f)) * Decibels::decibelsToGain (layer.volume, -60.0f);
+                st.gainL = st.gainR = (1.0f + pp.velsens * (fv - 1.0f)) * Decibels::decibelsToGain (layer.volume, -60.0f) * peakLimitGain (*s);
                 freeVoice()->start (std::move (st), ++voiceCounter, pl[(size_t) pad]);
             }
             return;
@@ -1221,7 +1226,7 @@ void SamplerProcessor::handleMidi (const MidiMessage& m, const Program& prog, co
             st.semis = (note - z.root) * z.keytrack / 100.0 + z.tune / 100.0;
 
             const float vt = z.veltrack / 100.0f * kVelsens->load() / 100.0f;
-            float g = Decibels::decibelsToGain (z.volume, -144.0f) * (1 - vt + vt * fv * fv);
+            float g = Decibels::decibelsToGain (z.volume, -144.0f) * (1 - vt + vt * fv * fv) * peakLimitGain (s);
             if (z.xinHi > z.xinLo) g *= std::sqrt (jlimit (0.0f, 1.0f, (float) (vel - z.xinLo) / (float) (z.xinHi - z.xinLo)));
             if (z.xoutHi > z.xoutLo) g *= std::sqrt (1.0f - jlimit (0.0f, 1.0f, (float) (vel - z.xoutLo) / (float) (z.xoutHi - z.xoutLo)));
             const float ang = (jlimit (-100.0f, 100.0f, z.pan + gv ("k_pan") + panRnd) / 100.0f + 1.0f) * MathConstants<float>::pi * 0.25f;

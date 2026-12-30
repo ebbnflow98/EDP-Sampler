@@ -851,6 +851,9 @@ public:
             if (onStatus) onStatus (n == 0 ? juce::String ("No pads with samples") : juce::String (n) + " pads on their own outputs");
         };
         mainOutBtn.onClick = [this] { proc.allOutputsToMain(); syncControls(); };
+        addChildComponent (mainVol); addChildComponent (peakLim);
+        mainVol.attach (proc.apvts, "master");
+        peakLim.attach (proc.apvts, "peaklimit");
 
         for (auto* b : { &soundTab, &loopTab, &moreTab, &outTab }) addAndMakeVisible (b);
         soundTab.setConnectedEdges (juce::Button::ConnectedOnRight);
@@ -1024,7 +1027,7 @@ public:
         }
         else if (proc.drumTab == 1) drawSection (g, loopSec, "LOOP");
         else if (proc.drumTab == 2) drawSection (g, scratchSec, "SCRATCH");
-        else drawSection (g, outputSec, "OUTPUT");
+        else { drawSection (g, outputSec, "OUTPUT"); drawSection (g, mainSec, "MAIN"); }
     }
 
     void resized() override
@@ -1113,6 +1116,13 @@ public:
             row.removeFromLeft (12);
             auto col = row.removeFromLeft (juce::jmin (150, row.getWidth()));
             for (auto* b : { &autoOutBtn, &mainOutBtn, &reaperBtn }) { b->setBounds (col.removeFromTop (26)); col.removeFromTop (5); }
+        }
+        mainSec = juce::Rectangle<int> (outputSec.getRight() + 10, outputSec.getY(), 2 * kw + 140, outputSec.getHeight());
+        {
+            auto row = mainSec.reduced (10, 6).withTrimmedTop (20);
+            mainVol.setBounds (row.removeFromLeft (kw));
+            row.removeFromLeft (10);
+            peakLim.setBounds (row.removeFromLeft (110).reduced (4, 0).removeFromTop (46));
         }
     }
 
@@ -1288,7 +1298,7 @@ public:
             c->setVisible (t == 0);
         for (juce::Component* c : std::initializer_list<juce::Component*> { &scratch, &position })
             c->setVisible (t == 2);
-        for (juce::Component* c : std::initializer_list<juce::Component*> { &output, &autoOutBtn, &mainOutBtn, &reaperBtn })
+        for (juce::Component* c : std::initializer_list<juce::Component*> { &output, &autoOutBtn, &mainOutBtn, &reaperBtn, &mainVol, &peakLim })
             c->setVisible (t == 3);
         repaint();
     }
@@ -1299,9 +1309,11 @@ public:
     Knob position { "Position" };
     Choice output { "Output", [] { juce::StringArray s { "Main" }; for (int i = 2; i <= SamplerProcessor::numOutputs; ++i) s.add ("Out " + juce::String (i)); return s; }() };
     juce::TextButton autoOutBtn { "Auto-assign" }, mainOutBtn { "All to Main" }, reaperBtn { "REAPER tracks" };
+    Knob mainVol { "Volume" };                                                   // the whole plugin's volume
+    Choice peakLim { "Peak limit", SamplerProcessor::peakLimitNames() };     // louder samples are turned down to this
 private:
     std::vector<PadControl> controls;
-    juce::Rectangle<int> sampleSec, envSec, filterSec, loopSec, scratchSec, outputSec, gridArea;
+    juce::Rectangle<int> sampleSec, envSec, filterSec, loopSec, scratchSec, outputSec, mainSec, gridArea;
     int loopSeenPad = -1, loopSeen = 0;
     bool syncing = false;
 };

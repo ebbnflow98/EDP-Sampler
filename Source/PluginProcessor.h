@@ -75,6 +75,16 @@ public:
     std::vector<OutputTrack> outputTracks() const; // the extra outputs in use, named after their pads
     ReaperApi reaper;                            // set when running in REAPER (VST3)
     bool inReaper() const { return reaper.available(); }
+    // Peak limit: Off, or the loudest a sample may be at full velocity and 0 dB (louder ones are turned down to it)
+    static juce::StringArray peakLimitNames() { return { "Off", "-1 dB", "-3 dB", "-6 dB", "-9 dB", "-12 dB" }; }
+    static float peakLimitDb (int index) { static const float db[] = { 0, -1, -3, -6, -9, -12 }; return db[juce::jlimit (0, 5, index)]; }
+    float peakLimitGain (const SampleData& s) const
+    {
+        const int i = peakLimit != nullptr ? juce::roundToInt (peakLimit->load()) : 0;
+        if (i <= 0 || s.peak <= 0) return 1.0f;
+        const float target = juce::Decibels::decibelsToGain (peakLimitDb (i));
+        return s.peak > target ? target / s.peak : 1.0f;
+    }
     // In REAPER, in Drum mode: the track's MIDI note names follow the pads' names (what the MIDI editor shows).
     // Checked twice a second; only names that changed are sent, and a name is only taken off if it's still ours.
     void syncReaperNoteNames();
@@ -236,6 +246,7 @@ private:
     float padValue (int note, int idx) const;          // setting with any active mapping applied (audio thread)
     void applyMapping (const Mapping&, float value01);
     void handleController (int source, int number, int channel, float value01, const Program&);
+    std::atomic<float>* peakLimit = nullptr;
     std::atomic<float> *master, *kTranspose, *kDetune, *kVelsens, *kAttack, *kDecay, *kSustain, *kRelease,
                        *kFtype, *kCutoff, *kReso, *kBend, *kSelect;
     std::vector<std::atomic<float>*> kPenv;      // the pitch envelope's parameters, in the order of pitchEnv()

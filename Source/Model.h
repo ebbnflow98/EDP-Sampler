@@ -18,6 +18,7 @@ struct SampleData : public juce::ReferenceCountedObject
     juce::File file;
     int rootFromFile = -1;               // WAV 'smpl' chunk unity note, -1 if none
     int loopStart = -1, loopEnd = -1;    // WAV 'smpl' chunk loop, -1 if none
+    float peak = 0;                      // loudest sample value (any channel), for Peak limit
 
     int length() const noexcept          { return buffer.getNumSamples(); }
     juce::String name() const            { return file.getFileNameWithoutExtension(); }

@@ -528,7 +528,9 @@ public:
 
         for (auto* k : { &volume, &transpose, &detune, &vel, &bend, &attack, &decay, &sustain, &release, &cutoff, &reso }) addAndMakeVisible (k);
         addAndMakeVisible (ftype);
+        addAndMakeVisible (peakLim);
         auto& s = proc.apvts;
+        peakLim.attach (s, "peaklimit");
         volume.attach (s, "master"); transpose.attach (s, "k_transpose"); detune.attach (s, "k_detune"); vel.attach (s, "k_velsens");
         bend.attach (s, "k_bend"); selector.attach (s, "k_select"); attack.attach (s, "k_attack"); decay.attach (s, "k_decay"); sustain.attach (s, "k_sustain");
         release.attach (s, "k_release"); cutoff.attach (s, "k_cutoff"); reso.attach (s, "k_reso"); ftype.attach (s, "k_ftype");
@@ -720,6 +722,8 @@ public:
             selCcLabel.setBounds (c.removeFromTop (18)); c.removeFromTop (4);
             selCc.setBounds (c.removeFromTop (26));
         }
+        ir.removeFromLeft (8);
+        peakLim.setBounds (ir.removeFromLeft (96).reduced (4, 0).removeFromTop (46));
         auto er = knobRow;
         for (auto* k : { &attack, &decay, &sustain, &release }) k->setBounds (er.removeFromLeft (66));
         ftype.setBounds (er.removeFromLeft (96).reduced (4, 0).removeFromTop (46));
@@ -832,7 +836,8 @@ private:
         return { &zoneTitle, &prevZone, &nextZone, &wave, &fLo, &fHi, &fXin, &fXout, &fSel, &bRoot, &bLoVel, &bHiVel, &bTune, &bVol, &bPan,
                  &bOfs, &bEnd, &bLs, &bLe, &bXf, &bRel, &bLoopDet, &bRelXf, &bRelDet, &revB, &snapF, &oneShotF, &susModes, &relModes };
     }
-    std::vector<juce::Component*> instParts() { return { &volume, &transpose, &detune, &vel, &bend, &selector, &selCcLabel, &selCc }; }
+    std::vector<juce::Component*> instParts() { return { &volume, &transpose, &detune, &vel, &bend, &selector, &selCcLabel, &selCc, &peakLim }; }
+    Choice peakLim { "Peak limit", SamplerProcessor::peakLimitNames() };     // louder samples are turned down to this
     std::vector<juce::Component*> envParts()  { return { &attack, &decay, &sustain, &release, &ftype, &cutoff, &reso }; }
 
 public:
