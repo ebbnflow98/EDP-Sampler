@@ -209,9 +209,13 @@ private:
 
 //==============================================================================
 // Attaching boxes to parameters
+// A panel holding one must call clear() in its destructor (or declare it after the boxes): the links have to go
+// before the boxes they're linked to, or closing the window crashes.
 struct Attacher
 {
     juce::AudioProcessorValueTreeState& apvts;
+    void clear() { sliders.clear(); buttons.clear(); }
+    ~Attacher() { jassert (sliders.empty() && buttons.empty()); }
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::SliderAttachment>> sliders;
     std::vector<std::unique_ptr<juce::AudioProcessorValueTreeState::ButtonAttachment>> buttons;
     // (in EDP Drum Rack these parameters don't exist and the page isn't shown: then the box is left unattached)
@@ -245,6 +249,7 @@ struct Attacher
 class EnvPanel : public juce::Component
 {
 public:
+    ~EnvPanel() override { att.clear(); }     // the links go before the boxes (see Attacher)
     // title: "P.Env" / "F.Env" (a button that turns it on), or "" for the volume envelope (always on).
     // beside: the boxes to the right of the envelope (the Pitch page); else under it (Filter/Global).
     EnvPanel (juce::AudioProcessorValueTreeState& s, EnvSpec sp, const juce::String& title, const juce::String& amountTip, bool fieldsBeside)
@@ -333,6 +338,7 @@ public:
 class PitchEnvPanel : public juce::Component
 {
 public:
+    ~PitchEnvPanel() override { att.clear(); }     // the links go before the boxes (see Attacher)
     explicit PitchEnvPanel (SamplerProcessor& p)
         : env (p.apvts, { "k_pe_", false }, "P.Env", "How far the envelope bends the pitch at 100 % (semitones)", true), att { p.apvts }
     {
@@ -471,6 +477,7 @@ private:
 class FilterGlobalPanel : public juce::Component, private juce::Timer
 {
 public:
+    ~FilterGlobalPanel() override { att.clear(); }     // the links go before the boxes (see Attacher)
     explicit FilterGlobalPanel (SamplerProcessor& p)
         : apvts (p.apvts), att { p.apvts }, graph (p.apvts),
           fenv (p.apvts, { "k_fe_", false }, "F.Env", "How far the envelope moves the cutoff at 100 % (semitones)", false),
