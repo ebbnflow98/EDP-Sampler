@@ -834,13 +834,15 @@ public:
         };
         mainOutBtn.onClick = [this] { proc.allOutputsToMain(); syncControls(); };
 
-        for (auto* b : { &soundTab, &loopTab, &moreTab }) addAndMakeVisible (b);
+        for (auto* b : { &soundTab, &loopTab, &moreTab, &outTab }) addAndMakeVisible (b);
         soundTab.setConnectedEdges (juce::Button::ConnectedOnRight);
         loopTab.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
-        moreTab.setConnectedEdges (juce::Button::ConnectedOnLeft);
+        moreTab.setConnectedEdges (juce::Button::ConnectedOnLeft | juce::Button::ConnectedOnRight);
+        outTab.setConnectedEdges (juce::Button::ConnectedOnLeft);
         soundTab.onClick = [this] { showTab (0); };
         loopTab.onClick = [this] { showTab (1); };
         moreTab.onClick = [this] { showTab (2); };
+        outTab.onClick = [this] { showTab (3); };
         addAndMakeVisible (loopMode);
         for (auto* k : { &startK, &endK, &loopStartK, &loopEndK, &xfadeK }) addAndMakeVisible (k);
         loopMode.box.setTooltip ("Continuous: loops for as long as the note plays. Sustain: loops while held, then plays to the end.");
@@ -974,11 +976,8 @@ public:
             drawSection (g, filterSec, "FILTER");
         }
         else if (proc.drumTab == 1) drawSection (g, loopSec, "LOOP");
-        else
-        {
-            drawSection (g, scratchSec, "SCRATCH");
-            drawSection (g, outputSec, "OUTPUT");
-        }
+        else if (proc.drumTab == 2) drawSection (g, scratchSec, "SCRATCH");
+        else drawSection (g, outputSec, "OUTPUT");
     }
 
     void resized() override
@@ -1011,7 +1010,8 @@ public:
             auto tabs = area.removeFromTop (28);
             soundTab.setBounds (tabs.removeFromLeft (100));
             loopTab.setBounds (tabs.removeFromLeft (90));
-            moreTab.setBounds (tabs.removeFromLeft (150));
+            moreTab.setBounds (tabs.removeFromLeft (100));
+            outTab.setBounds (tabs.removeFromLeft (100));
         }
         area.removeFromTop (8);
         const auto tabArea = area;
@@ -1059,7 +1059,7 @@ public:
             row.removeFromLeft (10);
             position.setBounds (row.removeFromLeft (kw));
         }
-        outputSec = juce::Rectangle<int> (scratchSec.getRight() + 10, scratchSec.getY(), area.getRight() - scratchSec.getRight() - 10, scratchSec.getHeight());
+        outputSec = tabArea.withHeight (scratchSec.getHeight()).withWidth (juce::jmin (tabArea.getWidth(), 300));
         {
             auto row = outputSec.reduced (10, 6).withTrimmedTop (20);
             output.setBounds (row.removeFromLeft (100).reduced (4, 0).removeFromTop (46));
@@ -1225,24 +1225,27 @@ private:
 
     juce::ToggleButton reverse { "Reverse" };
 public:
-    // Sound (sample, envelope, filter), Loop, or Scratch / Output
+    // Sound (sample, envelope, filter), Loop, Scratch, or Output
     void showTab (int t)
     {
-        t = juce::jlimit (0, 2, t);
+        t = juce::jlimit (0, 3, t);
         proc.drumTab = t;
         soundTab.setToggleState (t == 0, juce::dontSendNotification);
         loopTab.setToggleState (t == 1, juce::dontSendNotification);
         moreTab.setToggleState (t == 2, juce::dontSendNotification);
+        outTab.setToggleState (t == 3, juce::dontSendNotification);
         for (juce::Component* c : std::initializer_list<juce::Component*> { &loopMode, &startK, &endK, &loopStartK, &loopEndK, &xfadeK })
             c->setVisible (t == 1);
         for (juce::Component* c : std::initializer_list<juce::Component*> { &volume, &pan, &tune, &fine, &vel, &mode, &reverse, &choke,
                                                                              &attack, &decay, &sustain, &release, &ftype, &cutoff, &reso })
             c->setVisible (t == 0);
-        for (juce::Component* c : std::initializer_list<juce::Component*> { &scratch, &position, &output, &autoOutBtn, &mainOutBtn, &reaperBtn })
+        for (juce::Component* c : std::initializer_list<juce::Component*> { &scratch, &position })
             c->setVisible (t == 2);
+        for (juce::Component* c : std::initializer_list<juce::Component*> { &output, &autoOutBtn, &mainOutBtn, &reaperBtn })
+            c->setVisible (t == 3);
         repaint();
     }
-    juce::TextButton soundTab { "Sound" }, loopTab { "Loop" }, moreTab { "Scratch / Output" };
+    juce::TextButton soundTab { "Sound" }, loopTab { "Loop" }, moreTab { "Scratch" }, outTab { "Output" };
     Choice loopMode { "Loop", { "No loop", "Continuous", "Sustain" } };
     Knob startK { "Start" }, endK { "End" }, loopStartK { "Loop start" }, loopEndK { "Loop end" }, xfadeK { "Crossfade" };
     Choice scratch { "Scratch", { "Off", "Jump", "Scrub" } };

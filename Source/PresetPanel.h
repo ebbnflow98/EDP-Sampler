@@ -399,7 +399,7 @@ public:
         title.setText (juce::String (d ? "Drum kits" : "Instruments") + (scanning ? "   (scanning...)" : ""), juce::dontSendNotification);
     }
 
-    void filter()
+    void filter (bool scrollToCurrent = true)
     {
         const bool d = proc.getMode() == SamplerProcessor::drum;
         updateTitle();
@@ -437,7 +437,7 @@ public:
             list.setSelectedRows (rows, juce::dontSendNotification);
             quiet = false;
         }
-        else selectCurrent();
+        else selectCurrent (scrollToCurrent);
         list.repaint();
     }
 
@@ -477,13 +477,13 @@ public:
         tagsChanged();
     }
 
-    void selectCurrent()
+    void selectCurrent (bool scroll = true)
     {
         const auto cur = proc.getKitFile();
         quiet = true;
         list.deselectAllRows();
         for (int i = 0; i < (int) shown.size(); ++i)
-            if (! shown[(size_t) i].isFolder && shown[(size_t) i].file == cur) { list.selectRow (i); list.scrollToEnsureRowIsOnscreen (i); }
+            if (! shown[(size_t) i].isFolder && shown[(size_t) i].file == cur) { list.selectRow (i, ! scroll); if (scroll) list.scrollToEnsureRowIsOnscreen (i); }
         quiet = false;
     }
 
@@ -566,7 +566,9 @@ public:
         const auto k = dir.getFullPathName();
         if (! collapsed.erase (k)) collapsed.insert (k);
         saveCollapsed();
-        filter();
+        const int y = list.getViewport()->getViewPositionY();    // the list stays where it is
+        filter (false);
+        list.getViewport()->setViewPosition (0, y);
     }
 
     void saveCollapsed()

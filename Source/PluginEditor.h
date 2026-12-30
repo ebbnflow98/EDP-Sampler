@@ -71,7 +71,6 @@ private:
     SamplerProcessor& proc;
     SamplerLookAndFeel lnf;
     std::unique_ptr<juce::FileChooser> chooser;
-    juce::TooltipWindow tooltips { this, 600 };
     int lastVersion = -1;
     int lastUpdatePhase = -1;
     bool askedForUpdate = false;            // say "up to date" / problems only when asked, not on every startup
