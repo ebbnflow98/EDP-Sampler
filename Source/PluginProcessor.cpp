@@ -1685,6 +1685,7 @@ std::vector<OutputTrack> SamplerProcessor::outputTracks() const
 
 String SamplerProcessor::makeReaperTracks()
 {
+    if (outputCount() <= 1) return oneOutputNote();
     if (! inReaper()) return "Only works in REAPER (VST3)";
     if (outputTracks().empty()) autoAssignOutputs();
     return buildOutputTracks (reaper, outputTracks());

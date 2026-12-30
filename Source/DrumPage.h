@@ -846,12 +846,17 @@ public:
         };
         autoOutBtn.onClick = [this]
         {
+            if (proc.outputCount() <= 1) { if (onStatus) onStatus (SamplerProcessor::oneOutputNote()); return; }
             const int n = proc.autoAssignOutputs();
             syncControls();
             if (onStatus) onStatus (n == 0 ? juce::String ("No pads with samples") : juce::String (n) + " pads on their own outputs");
         };
         mainOutBtn.onClick = [this] { proc.allOutputsToMain(); syncControls(); };
         addChildComponent (mainVol); addChildComponent (peakLim);
+        addChildComponent (oneOutLabel);
+        oneOutLabel.setFont (Theme::font (13));
+        oneOutLabel.setColour (juce::Label::textColourId, Theme::text.withAlpha (0.75f));
+        oneOutLabel.setJustificationType (juce::Justification::topLeft);
         mainVol.attach (proc.apvts, "master");
         peakLim.attach (proc.apvts, "peaklimit");
 
@@ -1117,6 +1122,7 @@ public:
             auto col = row.removeFromLeft (juce::jmin (150, row.getWidth()));
             for (auto* b : { &autoOutBtn, &mainOutBtn, &reaperBtn }) { b->setBounds (col.removeFromTop (26)); col.removeFromTop (5); }
         }
+        oneOutLabel.setBounds (outputSec.reduced (10, 6).withTrimmedTop (22));
         mainSec = juce::Rectangle<int> (outputSec.getRight() + 10, outputSec.getY(), 2 * kw + 140, outputSec.getHeight());
         {
             auto row = mainSec.reduced (10, 6).withTrimmedTop (20);
@@ -1298,8 +1304,12 @@ public:
             c->setVisible (t == 0);
         for (juce::Component* c : std::initializer_list<juce::Component*> { &scratch, &position })
             c->setVisible (t == 2);
-        for (juce::Component* c : std::initializer_list<juce::Component*> { &output, &autoOutBtn, &mainOutBtn, &reaperBtn, &mainVol, &peakLim })
+        const bool oneOut = proc.outputCount() <= 1;     // EDP Sampler in Drum mode (a project from before the split)
+        for (juce::Component* c : std::initializer_list<juce::Component*> { &output, &autoOutBtn, &mainOutBtn, &reaperBtn })
+            c->setVisible (t == 3 && ! oneOut);
+        for (juce::Component* c : std::initializer_list<juce::Component*> { &mainVol, &peakLim })
             c->setVisible (t == 3);
+        oneOutLabel.setVisible (t == 3 && oneOut);
         repaint();
     }
     juce::TextButton soundTab { "Sound" }, loopTab { "Loop" }, moreTab { "Scratch" }, outTab { "Output" };
@@ -1309,6 +1319,8 @@ public:
     Knob position { "Position" };
     Choice output { "Output", [] { juce::StringArray s { "Main" }; for (int i = 2; i <= SamplerProcessor::numOutputs; ++i) s.add ("Out " + juce::String (i)); return s; }() };
     juce::TextButton autoOutBtn { "Auto-assign" }, mainOutBtn { "All to Main" }, reaperBtn { "REAPER tracks" };
+    juce::Label oneOutLabel { {}, "EDP Sampler has one output, so every pad plays through it. For a separate output per pad "
+                                  "(and REAPER tracks), save this kit and load it into EDP Drum Rack." };
     Knob mainVol { "Volume" };                                                   // the whole plugin's volume
     Choice peakLim { "Peak limit", SamplerProcessor::peakLimitNames() };     // louder samples are turned down to this
 private:

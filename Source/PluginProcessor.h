@@ -56,6 +56,7 @@ public:
     static const char* padValueName (int idx);
     bool isParamPad (int note) const { return kind != keys && note >= baseNote && note < baseNote + numParamPads; }
     int outputCount() const { return kind == keys ? 1 : numOutputs; }
+    static juce::String oneOutputNote() { return "EDP Sampler has one output: for separate outputs, save the kit and load it into EDP Drum Rack"; }
 
     // any pad's settings (note 0..127, idx in PadParams order); pads 36-51 go through the DAW parameters
     float getPadValue (int note, int idx) const { return padPtrs[(size_t) note][(size_t) idx]->load(); }
