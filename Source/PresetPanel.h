@@ -1021,15 +1021,25 @@ public:
         lib.setKind (files, kind);
         const int n = files.size();
         const bool d = proc.getMode() == SamplerProcessor::drum;
-        refresh ([this, files, kind, n, d]
-        {
-            if (onStatus == nullptr) return;
-            const auto what = n == 1 ? files[0].getFileNameWithoutExtension() : juce::String (n) + " presets";
-            if (kind == PresetLibrary::unknown) { onStatus (what + ": detected automatically"); return; }
-            const bool other = (kind == PresetLibrary::drum) != d && ! allKinds.getToggleState();
-            onStatus (what + (kind == PresetLibrary::drum ? ": kit" : ": instrument")
-                      + (other ? juce::String (d ? " (in EDP Sampler's list)" : " (in EDP Drum Rack's list)") : juce::String()));
-        });
+        // the list changes straight away (no rescan): presets now of the other kind leave it
+        std::set<juce::String> paths;
+        for (auto& f : files) paths.insert (f.getFullPathName());
+        for (auto& e : all)
+            if (paths.count (e.file.getFullPathName()))
+            {
+                e.kindSet = kind != PresetLibrary::unknown;
+                e.kind = kind != PresetLibrary::unknown ? kind : e.exists ? PresetLibrary::detectKind (e.file) : PresetLibrary::unknown;
+            }
+        PresetLibrary::rememberEntries (lib.cacheFile(), all);
+        const int y = list.getViewport()->getViewPositionY();
+        filter (false);
+        list.getViewport()->setViewPosition (0, y);
+        if (onStatus == nullptr) return;
+        const auto what = n == 1 ? files[0].getFileNameWithoutExtension() : juce::String (n) + " presets";
+        if (kind == PresetLibrary::unknown) { onStatus (what + ": detected automatically"); return; }
+        const bool other = (kind == PresetLibrary::drum) != d && ! allKinds.getToggleState();
+        onStatus (what + (kind == PresetLibrary::drum ? ": kit" : ": instrument")
+                  + (other ? juce::String (d ? " (in EDP Sampler's list)" : " (in EDP Drum Rack's list)") : juce::String()));
     }
 
     // After Add folder: say what was found (in every subfolder), and show the other kind if that's all there is.
