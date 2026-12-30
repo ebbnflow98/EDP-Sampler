@@ -72,17 +72,19 @@ inline juce::String buildOutputTracks (const ReaperApi& api, std::vector<OutputT
     {
         T dest = SendInfo (track, 0, i, "P_DESTTRACK", nullptr);
         if (dest == nullptr) continue;
-        existing[(int) GetSendValue (track, 0, i, "I_SRCCHAN")] = dest;
+        const int src = (int) GetSendValue (track, 0, i, "I_SRCCHAN");
+        if (src < 2) continue;            // a send of the main output (to a reverb, say): not one of ours
+        existing[src] = dest;
+        SetSendValue (track, 0, i, "D_VOL", 1.0);   // at unity
+        SetSendValue (track, 0, i, "D_PAN", 0.0);
         const int at = (int) GetValue (dest, "IP_TRACKNUMBER") - 1;
         if (at >= insertAt) insertAt = at + 1;
     }
 
-    // inside a folder, keep the new tracks in it: the folder now ends after them
-    const double depth = GetValue (track, "I_FOLDERDEPTH");
-    const bool lastInFolder = depth < 0 && insertAt == self + 1;
-
     int made = 0, renamed = 0;
-    T last = nullptr;
+    std::vector<T> ours;          // every output track (made now or before), to colour and to keep in the folder
+    for (auto& [ch, t] : existing) ours.push_back (t);
+    std::vector<std::pair<int, T>> pending;    // (where, track) made now
     for (auto& o : outs)
     {
         const int ch = 2 * o.output;
@@ -91,6 +93,7 @@ inline juce::String buildOutputTracks (const ReaperApi& api, std::vector<OutputT
         T t = GetTrack (proj, insertAt);
         if (t == nullptr) break;
         ++insertAt;
+        SetValue (t, "I_FOLDERDEPTH", 0);
         setName (t, o.name);
         const int send = CreateTrackSend (track, t);
         if (send >= 0)
@@ -98,14 +101,41 @@ inline juce::String buildOutputTracks (const ReaperApi& api, std::vector<OutputT
             SetSendValue (track, 0, send, "I_SRCCHAN", ch);       // this output's stereo pair
             SetSendValue (track, 0, send, "I_DSTCHAN", 0);        // onto the new track's 1/2
             SetSendValue (track, 0, send, "I_MIDIFLAGS", 31);     // audio only
+            SetSendValue (track, 0, send, "D_VOL", 1.0);          // at unity (REAPER's default send level may be lower)
+            SetSendValue (track, 0, send, "D_PAN", 0.0);
         }
-        last = t;
+        ours.push_back (t);
         ++made;
     }
-    if (lastInFolder && last != nullptr)
+
+    // The sampler's track becomes a folder holding them (from it to the last of them), in the folder's colour.
+    // Folder depths along the tracks must add up to what they did, so any folder it's inside still ends where it did.
     {
-        SetValue (track, "I_FOLDERDEPTH", 0);
-        SetValue (last, "I_FOLDERDEPTH", depth);
+        const int last = insertAt - 1;               // the last track of the block
+        if (last > self)
+        {
+            auto isOurs = [&] (T t) { return std::find (ours.begin(), ours.end(), t) != ours.end(); };
+            int sum = 0, others = 0;
+            T lastOurs = nullptr;
+            for (int i = self; i <= last; ++i)
+            {
+                T t = GetTrack (proj, i);
+                if (t == nullptr) continue;
+                const int d = (int) GetValue (t, "I_FOLDERDEPTH");
+                sum += d;
+                if (i != self && ! isOurs (t)) others += d;   // someone else's track in between: left as it is
+                if (isOurs (t)) lastOurs = t;
+            }
+            if (lastOurs != nullptr)
+            {
+                for (T t : ours) SetValue (t, "I_FOLDERDEPTH", 0);
+                SetValue (track, "I_FOLDERDEPTH", 1);
+                // the last of them ends the folder (and whatever the block used to end)
+                SetValue (lastOurs, "I_FOLDERDEPTH", sum - 1 - others);
+            }
+        }
+        const double colour = GetValue (track, "I_CUSTOMCOLOR");
+        if (colour != 0) for (T t : ours) SetValue (t, "I_CUSTOMCOLOR", colour);
     }
 
     if (AdjustWindows) AdjustWindows (false);
