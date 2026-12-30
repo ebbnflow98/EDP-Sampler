@@ -682,6 +682,15 @@ public:
         tags.addItem (4, "Remove all tags");
         m.addSubMenu ("Tags (all " + juce::String ((int) inside.size()) + ")", tags, ! inside.empty());
         m.addItem (1, "Select all in folder", ! inside.empty());
+        {
+            // kit or instrument for everything inside (ticked: what they all are)
+            bool allKit = ! inside.empty(), allKeys = ! inside.empty(), anySet = false;
+            for (auto& t : inside) { allKit &= t.kind == PresetLibrary::drum; allKeys &= t.kind == PresetLibrary::keys; anySet |= t.kindSet; }
+            m.addSeparator();
+            m.addItem (10, "Treat all as kits", ! inside.empty(), allKit);
+            m.addItem (11, "Treat all as instruments", ! inside.empty(), allKeys);
+            if (anySet) m.addItem (12, "Detect all automatically");
+        }
         m.addSeparator();
         m.addItem (5, "Expand all");
         m.addItem (6, "Collapse all");
@@ -702,6 +711,7 @@ public:
                 safe->saveCollapsed(); safe->filter();
             }
             if (r == 7) folder.file.revealToUser();
+            if (r >= 10 && r <= 12) safe->treatAs (files, r == 10 ? PresetLibrary::drum : r == 11 ? PresetLibrary::keys : PresetLibrary::unknown);
             if (r >= 100 && r - 100 < all.size()) safe->toggleTagOn (inside, all[r - 100]);
         });
     }
@@ -898,9 +908,9 @@ private:
                 bool allKit = true, allKeys = true, anySet = false;
                 for (auto& t : targets) { allKit &= t.kind == PresetLibrary::drum; allKeys &= t.kind == PresetLibrary::keys; anySet |= t.kindSet; }
                 m.addSeparator();
-                m.addItem (10, "Treat as kit", true, allKit);
-                m.addItem (11, "Treat as instrument", true, allKeys);
-                if (anySet) m.addItem (12, "Detect automatically");
+                m.addItem (10, many ? "Treat all as kits" : "Treat as kit", true, allKit);
+                m.addItem (11, many ? "Treat all as instruments" : "Treat as instrument", true, allKeys);
+                if (anySet) m.addItem (12, many ? "Detect all automatically" : "Detect automatically");
             }
             m.addSeparator();
             if (! many && ! entry.exists)
